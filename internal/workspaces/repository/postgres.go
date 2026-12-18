@@ -88,7 +88,29 @@ func (r *PostgresRepository) VerifyActiveIntegrationToken(
 		}
 		return domain.WorkspaceContext{}, nil, false, err
 	}
+	wsCtx.Role = "integration"
+	wsCtx.Permissions = integrationPermissionsFromScopes(scopes)
 	return wsCtx, scopes, true, nil
+}
+
+func integrationPermissionsFromScopes(scopes []string) domain.Permissions {
+	perms := domain.Permissions{
+		InventoryRead:   domain.PermissionNone,
+		InventoryUse:    domain.PermissionNone,
+		InventoryManage: domain.PermissionNone,
+		AnalyticsRead:   domain.PermissionNone,
+	}
+	for _, s := range scopes {
+		switch s {
+		case domain.ScopeInventoryRead:
+			perms.InventoryRead = domain.PermissionGranted
+		case domain.ScopeInventoryUse:
+			perms.InventoryUse = domain.PermissionGranted
+		case domain.ScopeInventoryManage:
+			perms.InventoryManage = domain.PermissionGranted
+		}
+	}
+	return perms
 }
 
 // ListMembers returns all members of workspaceID ordered deterministically.
@@ -181,7 +203,10 @@ func (r *PostgresRepository) UpdateMemberPermissions(
 	return m, err
 }
 
-// AppendSyncChange appends a sync_change_log entry inside the active transaction.
+// AppendSyncChange records a workspace/member sync_change_log entry inside the active transaction.
+// Acquires the same workspace advisory lock as inventory AppendSyncChange so bigserial seq
+// strictly matches COMMIT order across audiences.
+// Source: https://www.postgresql.org/docs/16/explicit-locking.html#ADVISORY-LOCKS
 func (r *PostgresRepository) AppendSyncChange(
 	ctx context.Context,
 	q db.DBTX,
@@ -192,6 +217,9 @@ func (r *PostgresRepository) AppendSyncChange(
 	payload any,
 	occurredAt time.Time,
 ) (int64, error) {
+	if _, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('mag_sync_log'), hashtext($1::text))`, workspaceID.String()); err != nil {
+		return 0, fmt.Errorf("lock workspace sync log: %w", err)
+	}
 	rawPayload := []byte("{}")
 	if payload != nil {
 		var err error

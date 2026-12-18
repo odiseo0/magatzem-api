@@ -168,6 +168,8 @@ func writeMappedError(w http.ResponseWriter, r *http.Request, logger *slog.Logge
 		httputil.WriteError(w, r, http.StatusConflict, httputil.CodeExpiredBatchBlocked, "Expired batch cannot be consumed.", nil)
 	case errors.Is(err, domain.ErrQuarantinedBatchBlocked):
 		httputil.WriteError(w, r, http.StatusConflict, httputil.CodeQuarantinedBatchBlocked, "Quarantined batch cannot be consumed.", nil)
+	case errors.Is(err, domain.ErrMediaNotConfirmed):
+		httputil.WriteError(w, r, http.StatusConflict, httputil.CodeMediaNotConfirmed, "Referenced media asset does not exist or is not confirmed.", nil)
 	default:
 		if logger != nil {
 			logger.Error("inventory handler failed",

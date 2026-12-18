@@ -83,14 +83,17 @@ func (s *Service) authorizeWithDB(
 	now := s.now().UTC()
 	switch principal.Kind {
 	case authdomain.PrincipalIntegrationToken:
-		if req.OwnerOnly || req.IntegrationScope == "" || principal.WorkspaceID != workspaceID {
+		if principal.WorkspaceID != workspaceID {
+			return domain.WorkspaceContext{}, domain.ErrForbidden
+		}
+		if len(req.AnyOf) == 0 && (req.OwnerOnly || req.IntegrationScope == "") {
 			return domain.WorkspaceContext{}, domain.ErrForbidden
 		}
 		wsCtx, scopes, active, err := s.repo.VerifyActiveIntegrationToken(ctx, q, workspaceID, principal.IntegrationTokenID, now)
 		if err != nil {
 			return domain.WorkspaceContext{}, fmt.Errorf("verify integration token: %w", err)
 		}
-		if !active || !slices.Contains(scopes, req.IntegrationScope) {
+		if !active || !integrationSatisfiesRequirement(scopes, req) {
 			return domain.WorkspaceContext{}, domain.ErrForbidden
 		}
 		return wsCtx, nil
@@ -106,10 +109,7 @@ func (s *Service) authorizeWithDB(
 			}
 			return domain.WorkspaceContext{}, fmt.Errorf("lookup workspace membership: %w", err)
 		}
-		if req.OwnerOnly && wsCtx.Role != "owner" {
-			return domain.WorkspaceContext{}, domain.ErrForbidden
-		}
-		if req.HumanPermission != "" && !wsCtx.HasPermission(req.HumanPermission) {
+		if !userSatisfiesRequirement(wsCtx, req) {
 			return domain.WorkspaceContext{}, domain.ErrForbidden
 		}
 		return wsCtx, nil
@@ -117,6 +117,36 @@ func (s *Service) authorizeWithDB(
 	default:
 		return domain.WorkspaceContext{}, domain.ErrForbidden
 	}
+}
+
+func integrationSatisfiesRequirement(scopes []string, req domain.AccessRequirement) bool {
+	if len(req.AnyOf) > 0 {
+		for _, sub := range req.AnyOf {
+			if integrationSatisfiesRequirement(scopes, sub) {
+				return true
+			}
+		}
+		return false
+	}
+	return !req.OwnerOnly && req.IntegrationScope != "" && slices.Contains(scopes, req.IntegrationScope)
+}
+
+func userSatisfiesRequirement(wsCtx domain.WorkspaceContext, req domain.AccessRequirement) bool {
+	if len(req.AnyOf) > 0 {
+		for _, sub := range req.AnyOf {
+			if userSatisfiesRequirement(wsCtx, sub) {
+				return true
+			}
+		}
+		return false
+	}
+	if req.OwnerOnly && wsCtx.Role != "owner" {
+		return false
+	}
+	if req.HumanPermission != "" && !wsCtx.HasPermission(req.HumanPermission) {
+		return false
+	}
+	return true
 }
 
 // GetCurrentWorkspace returns the active workspace context for a human member.

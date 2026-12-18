@@ -228,27 +228,71 @@ func (s *LocationService) Create(
 	workspaceID uuid.UUID,
 	in CreateLocationInput,
 ) (domain.Location, error) {
-	if err := ensureServiceDeps(s.pool, s.repo, s.audit, s.authorizer); err != nil {
+	candidate, actorUserID, integrationTokenID, err := s.prepareCreateLocation(principal, workspaceID, in)
+	if err != nil {
 		return domain.Location{}, err
 	}
+
+	now := s.now().UTC()
+	var created domain.Location
+	err = db.WithTx(ctx, s.pool, func(ctx context.Context, tx db.DBTX) error {
+		saved, _, err := s.execCreateLocationTx(ctx, tx, principal, workspaceID, candidate, actorUserID, integrationTokenID, now)
+		if err != nil {
+			return err
+		}
+		created = saved
+		return nil
+	})
+	if err != nil {
+		return domain.Location{}, err
+	}
+	return created, nil
+}
+
+// CreateTx creates a location inside a caller-supplied transaction and returns its sync_change_log seq.
+func (s *LocationService) CreateTx(
+	ctx context.Context,
+	tx db.DBTX,
+	principal authdomain.Principal,
+	workspaceID uuid.UUID,
+	in CreateLocationInput,
+) (domain.Location, int64, error) {
+	if tx == nil {
+		return domain.Location{}, 0, errors.New("location transaction is nil")
+	}
+	candidate, actorUserID, integrationTokenID, err := s.prepareCreateLocation(principal, workspaceID, in)
+	if err != nil {
+		return domain.Location{}, 0, err
+	}
+	return s.execCreateLocationTx(ctx, tx, principal, workspaceID, candidate, actorUserID, integrationTokenID, s.now().UTC())
+}
+
+func (s *LocationService) prepareCreateLocation(
+	principal authdomain.Principal,
+	workspaceID uuid.UUID,
+	in CreateLocationInput,
+) (domain.Location, *uuid.UUID, *uuid.UUID, error) {
+	if err := ensureServiceDeps(s.pool, s.repo, s.audit, s.authorizer); err != nil {
+		return domain.Location{}, nil, nil, err
+	}
 	if !domain.IsValidUUIDv7(workspaceID) {
-		return domain.Location{}, fmt.Errorf("%w: workspaceId must be a valid UUIDv7", domain.ErrValidation)
+		return domain.Location{}, nil, nil, fmt.Errorf("%w: workspaceId must be a valid UUIDv7", domain.ErrValidation)
 	}
 	actorUserID, integrationTokenID, err := auditActor(principal, workspaceID)
 	if err != nil {
-		return domain.Location{}, err
+		return domain.Location{}, nil, nil, err
 	}
 
 	var locID uuid.UUID
 	if in.ID != nil {
 		if !domain.IsValidUUIDv7(*in.ID) {
-			return domain.Location{}, fmt.Errorf("%w: id must be a valid UUIDv7", domain.ErrValidation)
+			return domain.Location{}, nil, nil, fmt.Errorf("%w: id must be a valid UUIDv7", domain.ErrValidation)
 		}
 		locID = *in.ID
 	} else {
 		locID, err = uuid.NewV7()
 		if err != nil {
-			return domain.Location{}, fmt.Errorf("generate location id: %w", err)
+			return domain.Location{}, nil, nil, fmt.Errorf("generate location id: %w", err)
 		}
 	}
 
@@ -267,7 +311,7 @@ func (s *LocationService) Create(
 	} else {
 		qrToken, err = domain.GenerateLocationQRToken()
 		if err != nil {
-			return domain.Location{}, err
+			return domain.Location{}, nil, nil, err
 		}
 	}
 
@@ -286,68 +330,71 @@ func (s *LocationService) Create(
 		Status:       status,
 	}
 	if err := domain.ValidateLocation(&candidate); err != nil {
-		return domain.Location{}, err
+		return domain.Location{}, nil, nil, err
+	}
+	return candidate, actorUserID, integrationTokenID, nil
+}
+
+func (s *LocationService) execCreateLocationTx(
+	ctx context.Context,
+	tx db.DBTX,
+	principal authdomain.Principal,
+	workspaceID uuid.UUID,
+	candidate domain.Location,
+	actorUserID, integrationTokenID *uuid.UUID,
+	now time.Time,
+) (domain.Location, int64, error) {
+	if _, err := s.authorizer.AuthorizeTx(ctx, tx, principal, workspaceID, manageAccessReq); err != nil {
+		return domain.Location{}, 0, err
 	}
 
-	now := s.now().UTC()
-	var created domain.Location
-	err = db.WithTx(ctx, s.pool, func(ctx context.Context, tx db.DBTX) error {
-		if _, err := s.authorizer.AuthorizeTx(ctx, tx, principal, workspaceID, manageAccessReq); err != nil {
-			return err
+	if candidate.ParentID != nil {
+		if err := s.repo.LockLocationHierarchy(ctx, tx, workspaceID); err != nil {
+			return domain.Location{}, 0, fmt.Errorf("lock location hierarchy: %w", err)
 		}
-
-		if candidate.ParentID != nil {
-			if err := s.repo.LockLocationHierarchy(ctx, tx, workspaceID); err != nil {
-				return fmt.Errorf("lock location hierarchy: %w", err)
-			}
-			parentExists, createsCycle, totalDepth, err := s.repo.CheckLocationParentChain(ctx, tx, workspaceID, *candidate.ParentID, candidate.ID)
-			if err != nil {
-				return fmt.Errorf("verify parent location: %w", err)
-			}
-			if !parentExists {
-				return &domain.RuleError{Field: "parentId", Message: "parentId does not exist in workspace.", Unprocessable: true}
-			}
-			if createsCycle {
-				return &domain.RuleError{Field: "parentId", Message: "parentId would create a hierarchy cycle.", Unprocessable: true}
-			}
-			if totalDepth > domain.MaxLocationDepth {
-				return &domain.RuleError{Field: "parentId", Message: fmt.Sprintf("location hierarchy depth exceeds maximum of %d levels.", domain.MaxLocationDepth), Unprocessable: true}
-			}
-		}
-
-		saved, err := s.repo.InsertLocation(ctx, tx, candidate, now)
+		parentExists, createsCycle, totalDepth, err := s.repo.CheckLocationParentChain(ctx, tx, workspaceID, *candidate.ParentID, candidate.ID)
 		if err != nil {
-			return err
+			return domain.Location{}, 0, fmt.Errorf("verify parent location: %w", err)
 		}
-		created = saved
-
-		if _, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "location", created.ID, "upsert", created, now); err != nil {
-			return fmt.Errorf("append location sync change: %w", err)
+		if !parentExists {
+			return domain.Location{}, 0, &domain.RuleError{Field: "parentId", Message: "parentId does not exist in workspace.", Unprocessable: true}
 		}
-
-		entityID := created.ID
-		if err := s.audit.Record(ctx, tx, auditrepo.Event{
-			WorkspaceID:        workspaceID,
-			ActorUserID:        actorUserID,
-			IntegrationTokenID: integrationTokenID,
-			EventType:          "location.created",
-			EntityType:         "location",
-			EntityID:           &entityID,
-			Metadata: map[string]any{
-				"code":         created.Code,
-				"locationType": string(created.LocationType),
-				"version":      created.Version,
-			},
-			OccurredAt: now,
-		}); err != nil {
-			return fmt.Errorf("record audit event: %w", err)
+		if createsCycle {
+			return domain.Location{}, 0, &domain.RuleError{Field: "parentId", Message: "parentId would create a hierarchy cycle.", Unprocessable: true}
 		}
-		return nil
-	})
-	if err != nil {
-		return domain.Location{}, err
+		if totalDepth > domain.MaxLocationDepth {
+			return domain.Location{}, 0, &domain.RuleError{Field: "parentId", Message: fmt.Sprintf("location hierarchy depth exceeds maximum of %d levels.", domain.MaxLocationDepth), Unprocessable: true}
+		}
 	}
-	return created, nil
+
+	saved, err := s.repo.InsertLocation(ctx, tx, candidate, now)
+	if err != nil {
+		return domain.Location{}, 0, err
+	}
+
+	seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "location", saved.ID, "upsert", saved, now)
+	if err != nil {
+		return domain.Location{}, 0, fmt.Errorf("append location sync change: %w", err)
+	}
+
+	entityID := saved.ID
+	if err := s.audit.Record(ctx, tx, auditrepo.Event{
+		WorkspaceID:        workspaceID,
+		ActorUserID:        actorUserID,
+		IntegrationTokenID: integrationTokenID,
+		EventType:          "location.created",
+		EntityType:         "location",
+		EntityID:           &entityID,
+		Metadata: map[string]any{
+			"code":         saved.Code,
+			"locationType": string(saved.LocationType),
+			"version":      saved.Version,
+		},
+		OccurredAt: now,
+	}); err != nil {
+		return domain.Location{}, 0, fmt.Errorf("record audit event: %w", err)
+	}
+	return saved, seq, nil
 }
 
 // Update modifies a location with live RBAC, optimistic locking (expectedVersion), cycle/depth prevention, sync log, and audit.
@@ -357,109 +404,155 @@ func (s *LocationService) Update(
 	workspaceID, locationID uuid.UUID,
 	in UpdateLocationInput,
 ) (domain.Location, error) {
-	if err := ensureServiceDeps(s.pool, s.repo, s.audit, s.authorizer); err != nil {
-		return domain.Location{}, err
-	}
-	if !domain.IsValidUUIDv7(workspaceID) {
-		return domain.Location{}, fmt.Errorf("%w: workspaceId must be a valid UUIDv7", domain.ErrValidation)
-	}
-	if !domain.IsValidUUIDv7(locationID) {
-		return domain.Location{}, fmt.Errorf("%w: locationId must be a valid UUIDv7", domain.ErrValidation)
-	}
-	if in.ExpectedVersion < 1 {
-		return domain.Location{}, fmt.Errorf("%w: expectedVersion must be >= 1", domain.ErrValidation)
-	}
-	if !hasLocationPatchField(in) {
-		return domain.Location{}, fmt.Errorf("%w: at least one field must be provided for update", domain.ErrValidation)
-	}
-	actorUserID, integrationTokenID, err := auditActor(principal, workspaceID)
+	actorUserID, integrationTokenID, err := s.prepareUpdateLocation(principal, workspaceID, locationID, in)
 	if err != nil {
-		return domain.Location{}, err
-	}
-
-	if err := validateRequiredPatchStrings(in); err != nil {
 		return domain.Location{}, err
 	}
 
 	now := s.now().UTC()
 	var updated domain.Location
 	err = db.WithTx(ctx, s.pool, func(ctx context.Context, tx db.DBTX) error {
-		if _, err := s.authorizer.AuthorizeTx(ctx, tx, principal, workspaceID, manageAccessReq); err != nil {
-			return err
-		}
-
-		reparenting := in.ParentID.Set && in.ParentID.Value != nil
-		if reparenting {
-			if err := s.repo.LockLocationHierarchy(ctx, tx, workspaceID); err != nil {
-				return fmt.Errorf("lock location hierarchy: %w", err)
-			}
-		}
-
-		current, err := s.repo.GetLocationForUpdate(ctx, tx, workspaceID, locationID)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return domain.ErrNotFound
-			}
-			return fmt.Errorf("lock location: %w", err)
-		}
-		if current.Version != in.ExpectedVersion {
-			return domain.ErrVersionConflict
-		}
-
-		merged := applyLocationPatch(current, in)
-		if err := domain.ValidateLocation(&merged); err != nil {
-			return err
-		}
-
-		if merged.ParentID != nil && (current.ParentID == nil || *current.ParentID != *merged.ParentID) {
-			parentExists, createsCycle, totalDepth, err := s.repo.CheckLocationParentChain(ctx, tx, workspaceID, *merged.ParentID, merged.ID)
-			if err != nil {
-				return fmt.Errorf("verify location hierarchy: %w", err)
-			}
-			if !parentExists {
-				return &domain.RuleError{Field: "parentId", Message: "parentId does not exist in workspace.", Unprocessable: true}
-			}
-			if createsCycle {
-				return &domain.RuleError{Field: "parentId", Message: "parentId would create a hierarchy cycle.", Unprocessable: true}
-			}
-			if totalDepth > domain.MaxLocationDepth {
-				return &domain.RuleError{Field: "parentId", Message: fmt.Sprintf("location hierarchy depth exceeds maximum of %d levels.", domain.MaxLocationDepth), Unprocessable: true}
-			}
-		}
-
-		saved, err := s.repo.UpdateLocation(ctx, tx, merged, now)
+		saved, _, err := s.execUpdateLocationTx(ctx, tx, principal, workspaceID, locationID, in, actorUserID, integrationTokenID, now)
 		if err != nil {
 			return err
 		}
 		updated = saved
-
-		if _, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "location", updated.ID, "upsert", updated, now); err != nil {
-			return fmt.Errorf("append location sync change: %w", err)
-		}
-
-		entityID := updated.ID
-		if err := s.audit.Record(ctx, tx, auditrepo.Event{
-			WorkspaceID:        workspaceID,
-			ActorUserID:        actorUserID,
-			IntegrationTokenID: integrationTokenID,
-			EventType:          "location.updated",
-			EntityType:         "location",
-			EntityID:           &entityID,
-			Metadata: map[string]any{
-				"code":    updated.Code,
-				"status":  string(updated.Status),
-				"version": updated.Version,
-			},
-			OccurredAt: now,
-		}); err != nil {
-			return fmt.Errorf("record audit event: %w", err)
-		}
 		return nil
 	})
 	if err != nil {
 		return domain.Location{}, err
 	}
 	return updated, nil
+}
+
+// UpdateTx modifies a location inside a caller-supplied transaction and returns its sync_change_log seq.
+func (s *LocationService) UpdateTx(
+	ctx context.Context,
+	tx db.DBTX,
+	principal authdomain.Principal,
+	workspaceID, locationID uuid.UUID,
+	in UpdateLocationInput,
+) (domain.Location, int64, error) {
+	if tx == nil {
+		return domain.Location{}, 0, errors.New("location transaction is nil")
+	}
+	actorUserID, integrationTokenID, err := s.prepareUpdateLocation(principal, workspaceID, locationID, in)
+	if err != nil {
+		return domain.Location{}, 0, err
+	}
+	return s.execUpdateLocationTx(ctx, tx, principal, workspaceID, locationID, in, actorUserID, integrationTokenID, s.now().UTC())
+}
+
+func (s *LocationService) prepareUpdateLocation(
+	principal authdomain.Principal,
+	workspaceID, locationID uuid.UUID,
+	in UpdateLocationInput,
+) (*uuid.UUID, *uuid.UUID, error) {
+	if err := ensureServiceDeps(s.pool, s.repo, s.audit, s.authorizer); err != nil {
+		return nil, nil, err
+	}
+	if !domain.IsValidUUIDv7(workspaceID) {
+		return nil, nil, fmt.Errorf("%w: workspaceId must be a valid UUIDv7", domain.ErrValidation)
+	}
+	if !domain.IsValidUUIDv7(locationID) {
+		return nil, nil, fmt.Errorf("%w: locationId must be a valid UUIDv7", domain.ErrValidation)
+	}
+	if in.ExpectedVersion < 1 {
+		return nil, nil, fmt.Errorf("%w: expectedVersion must be >= 1", domain.ErrValidation)
+	}
+	if !hasLocationPatchField(in) {
+		return nil, nil, fmt.Errorf("%w: at least one field must be provided for update", domain.ErrValidation)
+	}
+	actorUserID, integrationTokenID, err := auditActor(principal, workspaceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := validateRequiredPatchStrings(in); err != nil {
+		return nil, nil, err
+	}
+	return actorUserID, integrationTokenID, nil
+}
+
+func (s *LocationService) execUpdateLocationTx(
+	ctx context.Context,
+	tx db.DBTX,
+	principal authdomain.Principal,
+	workspaceID, locationID uuid.UUID,
+	in UpdateLocationInput,
+	actorUserID, integrationTokenID *uuid.UUID,
+	now time.Time,
+) (domain.Location, int64, error) {
+	if _, err := s.authorizer.AuthorizeTx(ctx, tx, principal, workspaceID, manageAccessReq); err != nil {
+		return domain.Location{}, 0, err
+	}
+
+	reparenting := in.ParentID.Set && in.ParentID.Value != nil
+	if reparenting {
+		if err := s.repo.LockLocationHierarchy(ctx, tx, workspaceID); err != nil {
+			return domain.Location{}, 0, fmt.Errorf("lock location hierarchy: %w", err)
+		}
+	}
+
+	current, err := s.repo.GetLocationForUpdate(ctx, tx, workspaceID, locationID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.Location{}, 0, domain.ErrNotFound
+		}
+		return domain.Location{}, 0, fmt.Errorf("lock location: %w", err)
+	}
+	if current.Version != in.ExpectedVersion {
+		return domain.Location{}, 0, domain.ErrVersionConflict
+	}
+
+	merged := applyLocationPatch(current, in)
+	if err := domain.ValidateLocation(&merged); err != nil {
+		return domain.Location{}, 0, err
+	}
+
+	if merged.ParentID != nil && (current.ParentID == nil || *current.ParentID != *merged.ParentID) {
+		parentExists, createsCycle, totalDepth, err := s.repo.CheckLocationParentChain(ctx, tx, workspaceID, *merged.ParentID, merged.ID)
+		if err != nil {
+			return domain.Location{}, 0, fmt.Errorf("verify location hierarchy: %w", err)
+		}
+		if !parentExists {
+			return domain.Location{}, 0, &domain.RuleError{Field: "parentId", Message: "parentId does not exist in workspace.", Unprocessable: true}
+		}
+		if createsCycle {
+			return domain.Location{}, 0, &domain.RuleError{Field: "parentId", Message: "parentId would create a hierarchy cycle.", Unprocessable: true}
+		}
+		if totalDepth > domain.MaxLocationDepth {
+			return domain.Location{}, 0, &domain.RuleError{Field: "parentId", Message: fmt.Sprintf("location hierarchy depth exceeds maximum of %d levels.", domain.MaxLocationDepth), Unprocessable: true}
+		}
+	}
+
+	saved, err := s.repo.UpdateLocation(ctx, tx, merged, now)
+	if err != nil {
+		return domain.Location{}, 0, err
+	}
+
+	seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "location", saved.ID, "upsert", saved, now)
+	if err != nil {
+		return domain.Location{}, 0, fmt.Errorf("append location sync change: %w", err)
+	}
+
+	entityID := saved.ID
+	if err := s.audit.Record(ctx, tx, auditrepo.Event{
+		WorkspaceID:        workspaceID,
+		ActorUserID:        actorUserID,
+		IntegrationTokenID: integrationTokenID,
+		EventType:          "location.updated",
+		EntityType:         "location",
+		EntityID:           &entityID,
+		Metadata: map[string]any{
+			"code":    saved.Code,
+			"status":  string(saved.Status),
+			"version": saved.Version,
+		},
+		OccurredAt: now,
+	}); err != nil {
+		return domain.Location{}, 0, fmt.Errorf("record audit event: %w", err)
+	}
+	return saved, seq, nil
 }
 
 func hasLocationPatchField(in UpdateLocationInput) bool {

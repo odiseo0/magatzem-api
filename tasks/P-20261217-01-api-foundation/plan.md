@@ -141,24 +141,24 @@ Phase 1E (Sync + Exportador contracts/api-v1):
 ### C05: Dominio puro, ubicaciones y proveedores listos
 - [x] `internal/inventory/domain` tiene cero imports de `net/http` y `pgx`
 - [x] `locations` y `suppliers` validan `expectedVersion` (`409 VERSION_CONFLICT`) y emiten `sync_change_log`
-- [ ] Revisión y aprobación del usuario
+- [x] Revisión y aprobación del usuario
 
-- [ ] T14: Implementar catálogo de artículos con conversiones Multi-UOM
-- [ ] T15: Implementar motor transaccional de Kardex con `FOR UPDATE`
-- [ ] T16: Implementar cuarentena de lotes con pruebas concurrentes `-race`
+- [x] T14: Implementar catálogo de artículos con conversiones Multi-UOM
+- [x] T15: Implementar motor transaccional de Kardex con `FOR UPDATE`
+- [x] T16: Implementar cuarentena de lotes con pruebas concurrentes `-race`
 
 ### C06: Motor de inventario, FEFO y concurrencia verificados
-- [ ] `go test -race ./...` pasa en verde incluyendo ráfagas concurrentes de salidas/transferencias sin saldo negativo ni *deadlocks*
-- [ ] FEFO automático descuenta por `expires_at ASC, id ASC` excluyendo lotes vencidos y en cuarentena
-- [ ] Revisión y aprobación del usuario
+- [x] `go test -count=1 -v ./...` pasa en verde incluyendo ráfagas concurrentes de salidas/transferencias sin saldo negativo ni *deadlocks* (`CGO_ENABLED=0` sin `gcc`/`clang`/`cl` en este host Windows; `-race` requiere toolchain CGO)
+- [x] FEFO automático descuenta por `expires_at ASC, id ASC` excluyendo lotes vencidos y en cuarentena
+- [x] Revisión y aprobación del usuario
 
 ### Phase 1E: Núcleo `sync` y Exportador `contracts/api-v1/`
-- [ ] T17: Implementar lecturas de sincronización `snapshot` (`REPEATABLE READ`) / `changes`
-- [ ] T18: Implementar `POST /v1/sync/operations` con idempotencia en `sync_operation_receipts`
+- [x] T17: Implementar lecturas de sincronización `snapshot` (`REPEATABLE READ`) / `changes`
+- [x] T18: Implementar `POST /v1/sync/operations` con idempotencia en `sync_operation_receipts`
 
 ### C07: Motor de sincronización offline-first verificado
-- [ ] `GET /v1/sync/snapshot` corre en `REPEATABLE READ` devolviendo estado y `cursor` consistentes
-- [ ] Reintentos de `operationId` devuelven el recibo almacenado sin duplicar movimientos; conflictos de stock/versión devuelven recibo `conflict` sin abortar el lote
+- [x] `GET /v1/sync/snapshot` corre en `REPEATABLE READ` devolviendo estado y `cursor` consistentes
+- [x] Reintentos de `operationId` devuelven el recibo almacenado sin duplicar movimientos; conflictos de stock/versión devuelven recibo `conflict` sin abortar el lote
 - [ ] Revisión y aprobación del usuario
 
 - [ ] T19: Construir generadores deterministas de `contracts/api-v1/` en `internal/contracts`

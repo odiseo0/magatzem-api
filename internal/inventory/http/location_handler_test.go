@@ -119,6 +119,8 @@ func newInventoryHTTPTestHarness(t *testing.T) *invTestHarness {
 	locSvc.WithClock(func() time.Time { return now })
 	supSvc := invapp.NewSupplierService(pool, repository, auditRepo, wsSvc)
 	supSvc.WithClock(func() time.Time { return now })
+	itemSvc := invapp.NewItemService(pool, repository, auditRepo, wsSvc)
+	itemSvc.WithClock(func() time.Time { return now })
 
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -127,6 +129,7 @@ func newInventoryHTTPTestHarness(t *testing.T) *invTestHarness {
 	authMw := httputil.Auth(authSvc, logger)
 	invhttp.NewLocationHandler(locSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
 	invhttp.NewSupplierHandler(supSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	invhttp.NewItemHandler(itemSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
 	server := httputil.Chain(mux, httputil.RequestID, httputil.StructuredLogger(logger), httputil.RecoverPanic(logger))
 
 	signJWT := func(sub, email, name string) string {
@@ -169,6 +172,11 @@ func cleanupHTTPTestRows(t *testing.T, pool *pgxpool.Pool, wsIDs, userIDs []uuid
 		cleanCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.rfid_tags WHERE workspace_id = ANY($1)`, wsIDs)
+		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.batches WHERE workspace_id = ANY($1)`, wsIDs)
+		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.stock_balances WHERE workspace_id = ANY($1)`, wsIDs)
+		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.item_uoms WHERE workspace_id = ANY($1)`, wsIDs)
+		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.items WHERE workspace_id = ANY($1)`, wsIDs)
+		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.media_assets WHERE workspace_id = ANY($1)`, wsIDs)
 		_, _ = pool.Exec(cleanCtx, `UPDATE magatzem.locations SET parent_id = NULL WHERE workspace_id = ANY($1)`, wsIDs)
 		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.locations WHERE workspace_id = ANY($1)`, wsIDs)
 		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.suppliers WHERE workspace_id = ANY($1)`, wsIDs)

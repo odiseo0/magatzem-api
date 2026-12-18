@@ -163,10 +163,12 @@ type CreatedIntegrationToken struct {
 }
 
 // AccessRequirement specifies the RBAC requirement for an endpoint or use case.
+// When AnyOf is non-empty, satisfying at least one sub-requirement grants access.
 type AccessRequirement struct {
 	OwnerOnly        bool
 	HumanPermission  string
 	IntegrationScope string
+	AnyOf            []AccessRequirement
 }
 
 // ValidateTokenNameAndScopes trims name, validates scope values, and deduplicates scopes in order.

@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -327,5 +328,108 @@ func TestValidateLocationAndSupplier(t *testing.T) {
 	goodSup := domain.Supplier{ID: locID, WorkspaceID: wsID, Name: "Acme", Email: &goodEmail, Status: domain.StatusActive}
 	if err := domain.ValidateSupplier(&goodSup); err != nil {
 		t.Fatalf("valid email should pass, got %v", err)
+	}
+}
+
+func TestValidateItemAndUOMAndAlertStatus(t *testing.T) {
+	if got := domain.ComputeAlertStatus(0, 5); got != domain.ItemAlertOutOfStock {
+		t.Fatalf("ComputeAlertStatus(0,5) = %q, want out_of_stock", got)
+	}
+	if got := domain.ComputeAlertStatus(5, 5); got != domain.ItemAlertLowStock {
+		t.Fatalf("ComputeAlertStatus(5,5) = %q, want low_stock", got)
+	}
+	if got := domain.ComputeAlertStatus(6, 5); got != domain.ItemAlertOK {
+		t.Fatalf("ComputeAlertStatus(6,5) = %q, want ok", got)
+	}
+
+	qr, err := domain.GenerateItemQRToken()
+	if err != nil || len(qr) <= 4 {
+		t.Fatalf("GenerateItemQRToken: (%q, %v)", qr, err)
+	}
+
+	wsID := uuid.MustParse("019b2a10-0000-7000-8000-000000000001")
+	itemID := uuid.MustParse("019b2a10-0000-7000-8000-000000000002")
+	uomID := uuid.MustParse("019b2a10-0000-7000-8000-000000000003")
+	cost := " 12.50 "
+	curr := " usd "
+	assetOp := domain.AssetStatusOperational
+	maintDate := " 2027-06-30 "
+
+	item := domain.Item{
+		ID:                  itemID,
+		WorkspaceID:         wsID,
+		QRToken:             " " + qr + " ",
+		Name:                " Taladro Percutor ",
+		ItemKind:            domain.ItemKindReusableAsset,
+		Category:            " Herramientas ",
+		BaseUnit:            domain.BaseUnitUnit,
+		MinStock:            1,
+		ParLevel:            2,
+		LastUnitCost:        &cost,
+		Currency:            &curr,
+		AssetStatus:         &assetOp,
+		NextMaintenanceDate: &maintDate,
+		Status:              domain.StatusActive,
+	}
+	// Lowercase currency must be rejected even after trimming.
+	if err := domain.ValidateItem(&item); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("expected lowercase currency rejected, got %v", err)
+	}
+	usd := " USD "
+	item.Currency = &usd
+	if err := domain.ValidateItem(&item); err != nil {
+		t.Fatalf("ValidateItem valid reusable asset: %v", err)
+	}
+	if *item.LastUnitCost != "12.50" || *item.Currency != "USD" || *item.NextMaintenanceDate != "2027-06-30" {
+		t.Fatalf("expected normalized item fields, got cost=%v curr=%v date=%v", *item.LastUnitCost, *item.Currency, *item.NextMaintenanceDate)
+	}
+
+	bc := " 7501234567890 "
+	uom := domain.ItemUOM{
+		ID:           uomID,
+		WorkspaceID:  wsID,
+		ItemID:       itemID,
+		UOMCode:      " BOX12 ",
+		UOMLabel:     " Caja x 12 ",
+		FactorToBase: 12,
+		Barcode:      &bc,
+		UsageRole:    domain.UOMUsageRolePurchase,
+	}
+	if err := domain.ValidateItemUOMRecord(&uom); err != nil {
+		t.Fatalf("ValidateItemUOMRecord valid: %v", err)
+	}
+	if uom.UOMCode != "BOX12" || uom.UOMLabel != "Caja x 12" || *uom.Barcode != "7501234567890" {
+		t.Fatalf("unexpected normalized uom: %+v", uom)
+	}
+
+	uom.FactorToBase = 0
+	if err := domain.ValidateItemUOMRecord(&uom); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("expected factorToBase <= 0 rejected, got %v", err)
+	}
+
+	// Zero civil date "0001-01-01" rejected.
+	if _, err := domain.ParseCivilDate("0001-01-01"); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("expected 0001-01-01 date rejected, got %v", err)
+	}
+
+	// NUL byte inside customAttributes rejected.
+	nulItem := item
+	nulItem.CustomAttributes = map[string]any{"nested": []any{"bad\x00val"}}
+	if err := domain.ValidateItem(&nulItem); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("expected NUL byte in customAttributes rejected, got %v", err)
+	}
+
+	// int32 bounds on quantities and qtyDelta (including math.MinInt negation safety).
+	if err := domain.ValidateItemInput(domain.ItemValidationInput{
+		Name: "Mask", Category: "PPE", ItemKind: domain.ItemKindConsumable, BaseUnit: domain.BaseUnitBox,
+		Status: domain.StatusActive, MinStock: math.MaxInt32 + 1, ParLevel: math.MaxInt32 + 1,
+	}); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("expected minStock > MaxInt32 rejected, got %v", err)
+	}
+	if err := domain.MovementPurchaseIn.ValidateDelta(math.MaxInt32 + 1); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("expected qtyDelta > MaxInt32 rejected, got %v", err)
+	}
+	if err := domain.MovementUsageOut.ValidateDelta(math.MinInt); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("expected qtyDelta = math.MinInt rejected, got %v", err)
 	}
 }

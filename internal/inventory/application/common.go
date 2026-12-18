@@ -25,6 +25,10 @@ var (
 		HumanPermission:  wsdomain.PermInventoryRead,
 		IntegrationScope: wsdomain.ScopeInventoryRead,
 	}
+	useAccessReq = wsdomain.AccessRequirement{
+		HumanPermission:  wsdomain.PermInventoryUse,
+		IntegrationScope: wsdomain.ScopeInventoryUse,
+	}
 	manageAccessReq = wsdomain.AccessRequirement{
 		HumanPermission:  wsdomain.PermInventoryManage,
 		IntegrationScope: wsdomain.ScopeInventoryManage,

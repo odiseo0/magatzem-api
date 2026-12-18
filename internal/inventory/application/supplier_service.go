@@ -152,27 +152,71 @@ func (s *SupplierService) Create(
 	workspaceID uuid.UUID,
 	in CreateSupplierInput,
 ) (domain.Supplier, error) {
-	if err := ensureServiceDeps(s.pool, s.repo, s.audit, s.authorizer); err != nil {
+	candidate, actorUserID, integrationTokenID, err := s.prepareCreateSupplier(principal, workspaceID, in)
+	if err != nil {
 		return domain.Supplier{}, err
 	}
+
+	now := s.now().UTC()
+	var created domain.Supplier
+	err = db.WithTx(ctx, s.pool, func(ctx context.Context, tx db.DBTX) error {
+		saved, _, err := s.execCreateSupplierTx(ctx, tx, principal, workspaceID, candidate, actorUserID, integrationTokenID, now)
+		if err != nil {
+			return err
+		}
+		created = saved
+		return nil
+	})
+	if err != nil {
+		return domain.Supplier{}, err
+	}
+	return created, nil
+}
+
+// CreateTx creates a supplier inside a caller-supplied transaction and returns its sync_change_log seq.
+func (s *SupplierService) CreateTx(
+	ctx context.Context,
+	tx db.DBTX,
+	principal authdomain.Principal,
+	workspaceID uuid.UUID,
+	in CreateSupplierInput,
+) (domain.Supplier, int64, error) {
+	if tx == nil {
+		return domain.Supplier{}, 0, errors.New("supplier transaction is nil")
+	}
+	candidate, actorUserID, integrationTokenID, err := s.prepareCreateSupplier(principal, workspaceID, in)
+	if err != nil {
+		return domain.Supplier{}, 0, err
+	}
+	return s.execCreateSupplierTx(ctx, tx, principal, workspaceID, candidate, actorUserID, integrationTokenID, s.now().UTC())
+}
+
+func (s *SupplierService) prepareCreateSupplier(
+	principal authdomain.Principal,
+	workspaceID uuid.UUID,
+	in CreateSupplierInput,
+) (domain.Supplier, *uuid.UUID, *uuid.UUID, error) {
+	if err := ensureServiceDeps(s.pool, s.repo, s.audit, s.authorizer); err != nil {
+		return domain.Supplier{}, nil, nil, err
+	}
 	if !domain.IsValidUUIDv7(workspaceID) {
-		return domain.Supplier{}, fmt.Errorf("%w: workspaceId must be a valid UUIDv7", domain.ErrValidation)
+		return domain.Supplier{}, nil, nil, fmt.Errorf("%w: workspaceId must be a valid UUIDv7", domain.ErrValidation)
 	}
 	actorUserID, integrationTokenID, err := auditActor(principal, workspaceID)
 	if err != nil {
-		return domain.Supplier{}, err
+		return domain.Supplier{}, nil, nil, err
 	}
 
 	var supID uuid.UUID
 	if in.ID != nil {
 		if !domain.IsValidUUIDv7(*in.ID) {
-			return domain.Supplier{}, fmt.Errorf("%w: id must be a valid UUIDv7", domain.ErrValidation)
+			return domain.Supplier{}, nil, nil, fmt.Errorf("%w: id must be a valid UUIDv7", domain.ErrValidation)
 		}
 		supID = *in.ID
 	} else {
 		supID, err = uuid.NewV7()
 		if err != nil {
-			return domain.Supplier{}, fmt.Errorf("generate supplier id: %w", err)
+			return domain.Supplier{}, nil, nil, fmt.Errorf("generate supplier id: %w", err)
 		}
 	}
 
@@ -193,48 +237,51 @@ func (s *SupplierService) Create(
 		Status:          status,
 	}
 	if err := domain.ValidateSupplier(&candidate); err != nil {
-		return domain.Supplier{}, err
+		return domain.Supplier{}, nil, nil, err
+	}
+	return candidate, actorUserID, integrationTokenID, nil
+}
+
+func (s *SupplierService) execCreateSupplierTx(
+	ctx context.Context,
+	tx db.DBTX,
+	principal authdomain.Principal,
+	workspaceID uuid.UUID,
+	candidate domain.Supplier,
+	actorUserID, integrationTokenID *uuid.UUID,
+	now time.Time,
+) (domain.Supplier, int64, error) {
+	if _, err := s.authorizer.AuthorizeTx(ctx, tx, principal, workspaceID, manageAccessReq); err != nil {
+		return domain.Supplier{}, 0, err
 	}
 
-	now := s.now().UTC()
-	var created domain.Supplier
-	err = db.WithTx(ctx, s.pool, func(ctx context.Context, tx db.DBTX) error {
-		if _, err := s.authorizer.AuthorizeTx(ctx, tx, principal, workspaceID, manageAccessReq); err != nil {
-			return err
-		}
-
-		saved, err := s.repo.InsertSupplier(ctx, tx, candidate, now)
-		if err != nil {
-			return err
-		}
-		created = saved
-
-		if _, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "supplier", created.ID, "upsert", created, now); err != nil {
-			return fmt.Errorf("append supplier sync change: %w", err)
-		}
-
-		entityID := created.ID
-		if err := s.audit.Record(ctx, tx, auditrepo.Event{
-			WorkspaceID:        workspaceID,
-			ActorUserID:        actorUserID,
-			IntegrationTokenID: integrationTokenID,
-			EventType:          "supplier.created",
-			EntityType:         "supplier",
-			EntityID:           &entityID,
-			Metadata: map[string]any{
-				"name":    created.Name,
-				"version": created.Version,
-			},
-			OccurredAt: now,
-		}); err != nil {
-			return fmt.Errorf("record audit event: %w", err)
-		}
-		return nil
-	})
+	saved, err := s.repo.InsertSupplier(ctx, tx, candidate, now)
 	if err != nil {
-		return domain.Supplier{}, err
+		return domain.Supplier{}, 0, err
 	}
-	return created, nil
+
+	seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "supplier", saved.ID, "upsert", saved, now)
+	if err != nil {
+		return domain.Supplier{}, 0, fmt.Errorf("append supplier sync change: %w", err)
+	}
+
+	entityID := saved.ID
+	if err := s.audit.Record(ctx, tx, auditrepo.Event{
+		WorkspaceID:        workspaceID,
+		ActorUserID:        actorUserID,
+		IntegrationTokenID: integrationTokenID,
+		EventType:          "supplier.created",
+		EntityType:         "supplier",
+		EntityID:           &entityID,
+		Metadata: map[string]any{
+			"name":    saved.Name,
+			"version": saved.Version,
+		},
+		OccurredAt: now,
+	}); err != nil {
+		return domain.Supplier{}, 0, fmt.Errorf("record audit event: %w", err)
+	}
+	return saved, seq, nil
 }
 
 // Update modifies a supplier with live RBAC, optimistic locking (expectedVersion), sync log, and audit.
@@ -244,89 +291,136 @@ func (s *SupplierService) Update(
 	workspaceID, supplierID uuid.UUID,
 	in UpdateSupplierInput,
 ) (domain.Supplier, error) {
-	if err := ensureServiceDeps(s.pool, s.repo, s.audit, s.authorizer); err != nil {
-		return domain.Supplier{}, err
-	}
-	if !domain.IsValidUUIDv7(workspaceID) {
-		return domain.Supplier{}, fmt.Errorf("%w: workspaceId must be a valid UUIDv7", domain.ErrValidation)
-	}
-	if !domain.IsValidUUIDv7(supplierID) {
-		return domain.Supplier{}, fmt.Errorf("%w: supplierId must be a valid UUIDv7", domain.ErrValidation)
-	}
-	if in.ExpectedVersion < 1 {
-		return domain.Supplier{}, fmt.Errorf("%w: expectedVersion must be >= 1", domain.ErrValidation)
-	}
-	if !hasSupplierPatchField(in) {
-		return domain.Supplier{}, fmt.Errorf("%w: at least one field must be provided for update", domain.ErrValidation)
-	}
-	actorUserID, integrationTokenID, err := auditActor(principal, workspaceID)
+	actorUserID, integrationTokenID, err := s.prepareUpdateSupplier(principal, workspaceID, supplierID, in)
 	if err != nil {
 		return domain.Supplier{}, err
-	}
-
-	if in.Name.Set && in.Name.Value == nil {
-		return domain.Supplier{}, fmt.Errorf("%w: name cannot be null", domain.ErrValidation)
-	}
-	if in.Status.Set && in.Status.Value == nil {
-		return domain.Supplier{}, fmt.Errorf("%w: status cannot be null", domain.ErrValidation)
 	}
 
 	now := s.now().UTC()
 	var updated domain.Supplier
 	err = db.WithTx(ctx, s.pool, func(ctx context.Context, tx db.DBTX) error {
-		if _, err := s.authorizer.AuthorizeTx(ctx, tx, principal, workspaceID, manageAccessReq); err != nil {
-			return err
-		}
-
-		current, err := s.repo.GetSupplierForUpdate(ctx, tx, workspaceID, supplierID)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return domain.ErrNotFound
-			}
-			return fmt.Errorf("lock supplier: %w", err)
-		}
-		if current.Version != in.ExpectedVersion {
-			return domain.ErrVersionConflict
-		}
-
-		merged := applySupplierPatch(current, in)
-		if err := domain.ValidateSupplier(&merged); err != nil {
-			return err
-		}
-
-		saved, err := s.repo.UpdateSupplier(ctx, tx, merged, now)
+		saved, _, err := s.execUpdateSupplierTx(ctx, tx, principal, workspaceID, supplierID, in, actorUserID, integrationTokenID, now)
 		if err != nil {
 			return err
 		}
 		updated = saved
-
-		if _, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "supplier", updated.ID, "upsert", updated, now); err != nil {
-			return fmt.Errorf("append supplier sync change: %w", err)
-		}
-
-		entityID := updated.ID
-		if err := s.audit.Record(ctx, tx, auditrepo.Event{
-			WorkspaceID:        workspaceID,
-			ActorUserID:        actorUserID,
-			IntegrationTokenID: integrationTokenID,
-			EventType:          "supplier.updated",
-			EntityType:         "supplier",
-			EntityID:           &entityID,
-			Metadata: map[string]any{
-				"name":    updated.Name,
-				"status":  string(updated.Status),
-				"version": updated.Version,
-			},
-			OccurredAt: now,
-		}); err != nil {
-			return fmt.Errorf("record audit event: %w", err)
-		}
 		return nil
 	})
 	if err != nil {
 		return domain.Supplier{}, err
 	}
 	return updated, nil
+}
+
+// UpdateTx modifies a supplier inside a caller-supplied transaction and returns its sync_change_log seq.
+func (s *SupplierService) UpdateTx(
+	ctx context.Context,
+	tx db.DBTX,
+	principal authdomain.Principal,
+	workspaceID, supplierID uuid.UUID,
+	in UpdateSupplierInput,
+) (domain.Supplier, int64, error) {
+	if tx == nil {
+		return domain.Supplier{}, 0, errors.New("supplier transaction is nil")
+	}
+	actorUserID, integrationTokenID, err := s.prepareUpdateSupplier(principal, workspaceID, supplierID, in)
+	if err != nil {
+		return domain.Supplier{}, 0, err
+	}
+	return s.execUpdateSupplierTx(ctx, tx, principal, workspaceID, supplierID, in, actorUserID, integrationTokenID, s.now().UTC())
+}
+
+func (s *SupplierService) prepareUpdateSupplier(
+	principal authdomain.Principal,
+	workspaceID, supplierID uuid.UUID,
+	in UpdateSupplierInput,
+) (*uuid.UUID, *uuid.UUID, error) {
+	if err := ensureServiceDeps(s.pool, s.repo, s.audit, s.authorizer); err != nil {
+		return nil, nil, err
+	}
+	if !domain.IsValidUUIDv7(workspaceID) {
+		return nil, nil, fmt.Errorf("%w: workspaceId must be a valid UUIDv7", domain.ErrValidation)
+	}
+	if !domain.IsValidUUIDv7(supplierID) {
+		return nil, nil, fmt.Errorf("%w: supplierId must be a valid UUIDv7", domain.ErrValidation)
+	}
+	if in.ExpectedVersion < 1 {
+		return nil, nil, fmt.Errorf("%w: expectedVersion must be >= 1", domain.ErrValidation)
+	}
+	if !hasSupplierPatchField(in) {
+		return nil, nil, fmt.Errorf("%w: at least one field must be provided for update", domain.ErrValidation)
+	}
+	actorUserID, integrationTokenID, err := auditActor(principal, workspaceID)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if in.Name.Set && in.Name.Value == nil {
+		return nil, nil, fmt.Errorf("%w: name cannot be null", domain.ErrValidation)
+	}
+	if in.Status.Set && in.Status.Value == nil {
+		return nil, nil, fmt.Errorf("%w: status cannot be null", domain.ErrValidation)
+	}
+	return actorUserID, integrationTokenID, nil
+}
+
+func (s *SupplierService) execUpdateSupplierTx(
+	ctx context.Context,
+	tx db.DBTX,
+	principal authdomain.Principal,
+	workspaceID, supplierID uuid.UUID,
+	in UpdateSupplierInput,
+	actorUserID, integrationTokenID *uuid.UUID,
+	now time.Time,
+) (domain.Supplier, int64, error) {
+	if _, err := s.authorizer.AuthorizeTx(ctx, tx, principal, workspaceID, manageAccessReq); err != nil {
+		return domain.Supplier{}, 0, err
+	}
+
+	current, err := s.repo.GetSupplierForUpdate(ctx, tx, workspaceID, supplierID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.Supplier{}, 0, domain.ErrNotFound
+		}
+		return domain.Supplier{}, 0, fmt.Errorf("lock supplier: %w", err)
+	}
+	if current.Version != in.ExpectedVersion {
+		return domain.Supplier{}, 0, domain.ErrVersionConflict
+	}
+
+	merged := applySupplierPatch(current, in)
+	if err := domain.ValidateSupplier(&merged); err != nil {
+		return domain.Supplier{}, 0, err
+	}
+
+	saved, err := s.repo.UpdateSupplier(ctx, tx, merged, now)
+	if err != nil {
+		return domain.Supplier{}, 0, err
+	}
+
+	seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "supplier", saved.ID, "upsert", saved, now)
+	if err != nil {
+		return domain.Supplier{}, 0, fmt.Errorf("append supplier sync change: %w", err)
+	}
+
+	entityID := saved.ID
+	if err := s.audit.Record(ctx, tx, auditrepo.Event{
+		WorkspaceID:        workspaceID,
+		ActorUserID:        actorUserID,
+		IntegrationTokenID: integrationTokenID,
+		EventType:          "supplier.updated",
+		EntityType:         "supplier",
+		EntityID:           &entityID,
+		Metadata: map[string]any{
+			"name":    saved.Name,
+			"status":  string(saved.Status),
+			"version": saved.Version,
+		},
+		OccurredAt: now,
+	}); err != nil {
+		return domain.Supplier{}, 0, fmt.Errorf("record audit event: %w", err)
+	}
+	return saved, seq, nil
 }
 
 func hasSupplierPatchField(in UpdateSupplierInput) bool {

@@ -1,10 +1,13 @@
 package domain
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/mail"
 	"strconv"
 	"strings"
@@ -26,11 +29,17 @@ const (
 	MaxEmailBytes       = 320
 	MaxNotesBytes       = 2000
 	MaxReasonBytes      = 500
-	MaxUOMCodeBytes     = 32
-	MaxUOMLabelBytes    = 120
-	MaxBarcodeBytes     = 128
-	MaxLocationDepth    = 64
-	maxMoneyMinorUnits  = int64(999_999_999_999)
+	MaxUOMCodeBytes          = 32
+	MaxUOMLabelBytes         = 120
+	MaxBarcodeBytes          = 128
+	MaxSKUBytes              = 64
+	MaxPackSizeNoteBytes     = 200
+	MaxTemplateItemCodeBytes = 120
+	MaxItemUOMsPerItem       = 32
+	MaxCustomAttributesBytes = 16384
+	MaxLocationDepth         = 64
+	MaxInt32Qty              = math.MaxInt32
+	maxMoneyMinorUnits       = int64(999_999_999_999)
 	maxCoordMinorUnits  = int64(99_999_999)
 	maxDecimalIntDigits = 10
 	maxCoordIntDigits   = 6
@@ -45,6 +54,7 @@ var (
 	ErrQuarantinedBatchBlocked           = errors.New("quarantined batch blocked")
 	ErrBatchRequiredPositiveAdjustment   = errors.New("batch required for positive adjustment")
 	ErrDuplicateEPC                      = errors.New("duplicate epc")
+	ErrMediaNotConfirmed                 = errors.New("media not confirmed")
 )
 
 // RuleError represents a domain validation or uniqueness violation with an optional field name.
@@ -438,7 +448,11 @@ func ParseCivilDate(raw string) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, fmt.Errorf("%w: date must use YYYY-MM-DD format", ErrValidation)
 	}
-	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC), nil
+	d := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+	if d.IsZero() {
+		return time.Time{}, fmt.Errorf("%w: date must not be 0001-01-01", ErrValidation)
+	}
+	return d, nil
 }
 
 func parseASCIIDigits(s string) (int64, bool) {
@@ -502,14 +516,14 @@ func ValidateItemInput(in ItemValidationInput) error {
 	if !in.Status.Valid() {
 		return fmt.Errorf("%w: unsupported status %q", ErrValidation, in.Status)
 	}
-	if in.MinStock < 0 {
-		return fmt.Errorf("%w: minStock must be >= 0", ErrValidation)
+	if in.MinStock < 0 || in.MinStock > MaxInt32Qty {
+		return fmt.Errorf("%w: minStock must be between 0 and %d", ErrValidation, MaxInt32Qty)
 	}
-	if in.ParLevel < in.MinStock {
-		return fmt.Errorf("%w: parLevel must be >= minStock", ErrValidation)
+	if in.ParLevel < in.MinStock || in.ParLevel > MaxInt32Qty {
+		return fmt.Errorf("%w: parLevel must be between minStock and %d", ErrValidation, MaxInt32Qty)
 	}
-	if in.SafetyStockDays < 0 {
-		return fmt.Errorf("%w: safetyStockDays must be >= 0", ErrValidation)
+	if in.SafetyStockDays < 0 || in.SafetyStockDays > MaxInt32Qty {
+		return fmt.Errorf("%w: safetyStockDays must be between 0 and %d", ErrValidation, MaxInt32Qty)
 	}
 
 	amounts := []*string{in.OrderingCost, in.HoldingCostAnnual, in.LastUnitCost, in.LastSalePrice}
@@ -573,8 +587,8 @@ func ValidateItemUOM(in ItemUOMInput) error {
 	if label == "" || len(label) > MaxUOMLabelBytes {
 		return fmt.Errorf("%w: uomLabel must be between 1 and %d bytes", ErrValidation, MaxUOMLabelBytes)
 	}
-	if in.FactorToBase <= 0 {
-		return fmt.Errorf("%w: factorToBase must be > 0", ErrValidation)
+	if in.FactorToBase <= 0 || in.FactorToBase > MaxInt32Qty {
+		return fmt.Errorf("%w: factorToBase must be between 1 and %d", ErrValidation, MaxInt32Qty)
 	}
 	if in.Barcode != nil {
 		bc, err := SanitizeText(*in.Barcode)
@@ -792,8 +806,8 @@ func ValidateSupplier(sup *Supplier) error {
 		sup.Email = &em
 	}
 
-	if sup.AvgLeadTimeDays != nil && *sup.AvgLeadTimeDays < 0 {
-		return fmt.Errorf("%w: avgLeadTimeDays must be >= 0", ErrValidation)
+	if sup.AvgLeadTimeDays != nil && (*sup.AvgLeadTimeDays < 0 || *sup.AvgLeadTimeDays > MaxInt32Qty) {
+		return fmt.Errorf("%w: avgLeadTimeDays must be between 0 and %d", ErrValidation, MaxInt32Qty)
 	}
 
 	if sup.Notes != nil {
@@ -812,6 +826,427 @@ func ValidateSupplier(sup *Supplier) error {
 
 	if !sup.Status.Valid() {
 		return fmt.Errorf("%w: unsupported status %q", ErrValidation, sup.Status)
+	}
+	return nil
+}
+
+// ItemAlertStatus classifies computed inventory alert severity for an item.
+type ItemAlertStatus string
+
+const (
+	ItemAlertOutOfStock ItemAlertStatus = "out_of_stock"
+	ItemAlertLowStock   ItemAlertStatus = "low_stock"
+	ItemAlertOK         ItemAlertStatus = "ok"
+)
+
+func (s ItemAlertStatus) Valid() bool {
+	switch s {
+	case ItemAlertOutOfStock, ItemAlertLowStock, ItemAlertOK:
+		return true
+	default:
+		return false
+	}
+}
+
+// ComputeAlertStatus computes out_of_stock / low_stock / ok from total quantity and minStock.
+func ComputeAlertStatus(totalQtyOnHand, minStock int) ItemAlertStatus {
+	switch {
+	case totalQtyOnHand <= 0:
+		return ItemAlertOutOfStock
+	case totalQtyOnHand <= minStock:
+		return ItemAlertLowStock
+	default:
+		return ItemAlertOK
+	}
+}
+
+// Item represents an authoritative catalog item in magatzem.items.
+type Item struct {
+	ID                  uuid.UUID       `json:"id"`
+	WorkspaceID         uuid.UUID       `json:"workspaceId"`
+	SKU                 *string         `json:"sku,omitempty"`
+	Barcode             *string         `json:"barcode,omitempty"`
+	QRToken             string          `json:"qrToken"`
+	Name                string          `json:"name"`
+	PhotoMediaID        *uuid.UUID      `json:"photoMediaId,omitempty"`
+	TemplateItemCode    *string         `json:"templateItemCode,omitempty"`
+	ItemKind            ItemKind        `json:"itemKind"`
+	Category            string          `json:"category"`
+	CustomAttributes    map[string]any  `json:"customAttributes"`
+	BaseUnit            BaseUnit        `json:"baseUnit"`
+	PackSizeNote        *string         `json:"packSizeNote,omitempty"`
+	MinStock            int             `json:"minStock"`
+	ParLevel            int             `json:"parLevel"`
+	SafetyStockDays     int             `json:"safetyStockDays"`
+	OrderingCost        *string         `json:"orderingCost,omitempty"`
+	HoldingCostAnnual   *string         `json:"holdingCostAnnual,omitempty"`
+	PreferredSupplierID *uuid.UUID      `json:"preferredSupplierId,omitempty"`
+	DefaultLocationID   *uuid.UUID      `json:"defaultLocationId,omitempty"`
+	AssetStatus         *AssetStatus    `json:"assetStatus,omitempty"`
+	MaintenanceNotes    *string         `json:"maintenanceNotes,omitempty"`
+	NextMaintenanceDate *string         `json:"nextMaintenanceDate,omitempty"`
+	LastUnitCost        *string         `json:"lastUnitCost,omitempty"`
+	LastSalePrice       *string         `json:"lastSalePrice,omitempty"`
+	Currency            *string         `json:"currency,omitempty"`
+	Notes               *string         `json:"notes,omitempty"`
+	Status              RecordStatus    `json:"status"`
+	CreatedAt           time.Time       `json:"createdAt"`
+	UpdatedAt           time.Time       `json:"updatedAt"`
+	Version             int             `json:"version"`
+}
+
+// ItemUOM represents a secondary UOM conversion record in magatzem.item_uoms.
+type ItemUOM struct {
+	ID           uuid.UUID    `json:"id"`
+	WorkspaceID  uuid.UUID    `json:"workspaceId"`
+	ItemID       uuid.UUID    `json:"itemId"`
+	UOMCode      string       `json:"uomCode"`
+	UOMLabel     string       `json:"uomLabel"`
+	FactorToBase int          `json:"factorToBase"`
+	Barcode      *string      `json:"barcode,omitempty"`
+	UsageRole    UOMUsageRole `json:"usageRole"`
+	CreatedAt    time.Time    `json:"createdAt"`
+	UpdatedAt    time.Time    `json:"updatedAt"`
+	Version      int          `json:"version"`
+}
+
+// StockBalance represents current physical stock in magatzem.stock_balances.
+type StockBalance struct {
+	WorkspaceID uuid.UUID `json:"workspaceId"`
+	ItemID      uuid.UUID `json:"itemId"`
+	LocationID  uuid.UUID `json:"locationId"`
+	QtyOnHand   int       `json:"qtyOnHand"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// Batch represents an expirable consumable lot in magatzem.batches.
+type Batch struct {
+	ID               uuid.UUID   `json:"id"`
+	WorkspaceID      uuid.UUID   `json:"workspaceId"`
+	ItemID           uuid.UUID   `json:"itemId"`
+	LocationID       uuid.UUID   `json:"locationId"`
+	BatchCode        string      `json:"batchCode"`
+	ExpiresAt        string      `json:"expiresAt"`
+	QtyRemaining     int         `json:"qtyRemaining"`
+	Status           BatchStatus `json:"status"`
+	QuarantineReason *string     `json:"quarantineReason,omitempty"`
+	ExpiryBand       ExpiryBand  `json:"expiryBand,omitempty"`
+	CreatedAt        time.Time   `json:"createdAt"`
+	UpdatedAt        time.Time   `json:"updatedAt"`
+	Version          int         `json:"version"`
+}
+
+// RFIDTagSummary describes an RFID tag linked to an item in GET /v1/items/{itemId}.
+type RFIDTagSummary struct {
+	ID         uuid.UUID  `json:"id"`
+	EPC        string     `json:"epc"`
+	TID        *string    `json:"tid,omitempty"`
+	TagType    string     `json:"tagType"`
+	TargetType string     `json:"targetType"`
+	ItemUOMID  *uuid.UUID `json:"itemUomId,omitempty"`
+	BatchID    *uuid.UUID `json:"batchId,omitempty"`
+	LocationID *uuid.UUID `json:"locationId,omitempty"`
+	Status     string     `json:"status"`
+	AssignedAt time.Time  `json:"assignedAt"`
+	LastSeenAt *time.Time `json:"lastSeenAt,omitempty"`
+}
+
+// ItemSummary combines an Item with aggregated stock balance and alert status.
+type ItemSummary struct {
+	Item
+	TotalQtyOnHand int             `json:"totalQtyOnHand"`
+	AlertStatus    ItemAlertStatus `json:"alertStatus"`
+}
+
+// ItemWithUOMs combines an Item with its Multi-UOM conversions.
+type ItemWithUOMs struct {
+	Item
+	UOMs []ItemUOM `json:"uoms"`
+}
+
+// ItemDetail holds the full item view with balances, UOMs, batches, and linked RFID tags.
+type ItemDetail struct {
+	Item
+	TotalQtyOnHand int              `json:"totalQtyOnHand"`
+	AlertStatus    ItemAlertStatus  `json:"alertStatus"`
+	UOMs           []ItemUOM        `json:"uoms"`
+	StockBalances  []StockBalance   `json:"stockBalances"`
+	Batches        []Batch          `json:"batches"`
+	RFIDTags       []RFIDTagSummary `json:"rfidTags"`
+}
+
+// ItemLookupResult returns an item matched by barcode, item qrToken, or UOM barcode.
+type ItemLookupResult struct {
+	Item         Item     `json:"item"`
+	MatchedBy    string   `json:"matchedBy"`
+	MatchedUOM   *ItemUOM `json:"matchedUom,omitempty"`
+	FactorToBase int      `json:"factorToBase"`
+}
+
+// GenerateItemQRToken generates a URL-safe random QR token for an item.
+func GenerateItemQRToken() (string, error) {
+	buf := make([]byte, 18)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate item qr token: %w", err)
+	}
+	return "itm_" + base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+// ValidateItem validates and normalizes an Item entity in place.
+func ValidateItem(item *Item) error {
+	if item == nil {
+		return fmt.Errorf("%w: item is required", ErrValidation)
+	}
+	if !IsValidUUIDv7(item.ID) {
+		return fmt.Errorf("%w: id must be a valid UUIDv7", ErrValidation)
+	}
+	if !IsValidUUIDv7(item.WorkspaceID) {
+		return fmt.Errorf("%w: workspaceId must be a valid UUIDv7", ErrValidation)
+	}
+	if item.PhotoMediaID != nil && !IsValidUUIDv7(*item.PhotoMediaID) {
+		return fmt.Errorf("%w: photoMediaId must be a valid UUIDv7", ErrValidation)
+	}
+	if item.PreferredSupplierID != nil && !IsValidUUIDv7(*item.PreferredSupplierID) {
+		return fmt.Errorf("%w: preferredSupplierId must be a valid UUIDv7", ErrValidation)
+	}
+	if item.DefaultLocationID != nil && !IsValidUUIDv7(*item.DefaultLocationID) {
+		return fmt.Errorf("%w: defaultLocationId must be a valid UUIDv7", ErrValidation)
+	}
+
+	name, err := SanitizeText(item.Name)
+	if err != nil {
+		return err
+	}
+	item.Name = name
+
+	cat, err := SanitizeText(item.Category)
+	if err != nil {
+		return err
+	}
+	item.Category = cat
+
+	qrToken, err := SanitizeText(item.QRToken)
+	if err != nil {
+		return err
+	}
+	if qrToken == "" || len(qrToken) > MaxQRTokenBytes {
+		return fmt.Errorf("%w: qrToken must be between 1 and %d bytes", ErrValidation, MaxQRTokenBytes)
+	}
+	item.QRToken = qrToken
+
+	if item.SKU != nil {
+		sku, err := SanitizeText(*item.SKU)
+		if err != nil {
+			return err
+		}
+		if sku == "" || len(sku) > MaxSKUBytes {
+			return fmt.Errorf("%w: sku must be between 1 and %d bytes when provided", ErrValidation, MaxSKUBytes)
+		}
+		item.SKU = &sku
+	}
+	if item.Barcode != nil {
+		bc, err := SanitizeText(*item.Barcode)
+		if err != nil {
+			return err
+		}
+		if bc == "" || len(bc) > MaxBarcodeBytes {
+			return fmt.Errorf("%w: barcode must be between 1 and %d bytes when provided", ErrValidation, MaxBarcodeBytes)
+		}
+		item.Barcode = &bc
+	}
+	if item.TemplateItemCode != nil {
+		tpl, err := SanitizeText(*item.TemplateItemCode)
+		if err != nil {
+			return err
+		}
+		if tpl == "" || len(tpl) > MaxTemplateItemCodeBytes {
+			return fmt.Errorf("%w: templateItemCode must be between 1 and %d bytes when provided", ErrValidation, MaxTemplateItemCodeBytes)
+		}
+		item.TemplateItemCode = &tpl
+	}
+	if item.PackSizeNote != nil {
+		note, err := SanitizeText(*item.PackSizeNote)
+		if err != nil {
+			return err
+		}
+		if note == "" {
+			item.PackSizeNote = nil
+		} else if len(note) > MaxPackSizeNoteBytes {
+			return fmt.Errorf("%w: packSizeNote must be <= %d bytes", ErrValidation, MaxPackSizeNoteBytes)
+		} else {
+			item.PackSizeNote = &note
+		}
+	}
+	if item.Notes != nil {
+		notes, err := SanitizeText(*item.Notes)
+		if err != nil {
+			return err
+		}
+		if notes == "" {
+			item.Notes = nil
+		} else if len(notes) > MaxNotesBytes {
+			return fmt.Errorf("%w: notes must be <= %d bytes", ErrValidation, MaxNotesBytes)
+		} else {
+			item.Notes = &notes
+		}
+	}
+	if item.MaintenanceNotes != nil {
+		mnotes, err := SanitizeText(*item.MaintenanceNotes)
+		if err != nil {
+			return err
+		}
+		if mnotes == "" {
+			item.MaintenanceNotes = nil
+		} else {
+			item.MaintenanceNotes = &mnotes
+		}
+	}
+
+	if item.CustomAttributes == nil {
+		item.CustomAttributes = map[string]any{}
+	}
+	if err := validateJSONNoNUL(item.CustomAttributes); err != nil {
+		return err
+	}
+	rawAttrs, err := json.Marshal(item.CustomAttributes)
+	if err != nil {
+		return fmt.Errorf("%w: customAttributes must be a valid JSON object", ErrValidation)
+	}
+	if len(rawAttrs) > MaxCustomAttributesBytes || rawAttrs[0] != '{' {
+		return fmt.Errorf("%w: customAttributes must be a JSON object <= %d bytes", ErrValidation, MaxCustomAttributesBytes)
+	}
+	if bytes.Contains(rawAttrs, []byte(`\u0000`)) {
+		return fmt.Errorf("%w: customAttributes must not contain NUL bytes", ErrValidation)
+	}
+
+	var parsedMaintDate *time.Time
+	if item.NextMaintenanceDate != nil {
+		d, err := ParseCivilDate(*item.NextMaintenanceDate)
+		if err != nil {
+			return fmt.Errorf("%w: invalid nextMaintenanceDate (%s)", ErrValidation, strings.TrimPrefix(err.Error(), ErrValidation.Error()+": "))
+		}
+		norm := d.Format(time.DateOnly)
+		item.NextMaintenanceDate = &norm
+		parsedMaintDate = &d
+	}
+
+	if err := normalizeOptionalAmount(&item.OrderingCost); err != nil {
+		return err
+	}
+	if err := normalizeOptionalAmount(&item.HoldingCostAnnual); err != nil {
+		return err
+	}
+	if err := normalizeOptionalAmount(&item.LastUnitCost); err != nil {
+		return err
+	}
+	if err := normalizeOptionalAmount(&item.LastSalePrice); err != nil {
+		return err
+	}
+	if item.Currency != nil {
+		c, err := ValidateCurrency(*item.Currency)
+		if err != nil {
+			return err
+		}
+		item.Currency = &c
+	}
+
+	return ValidateItemInput(ItemValidationInput{
+		Name:                item.Name,
+		Category:            item.Category,
+		ItemKind:            item.ItemKind,
+		BaseUnit:            item.BaseUnit,
+		Status:              item.Status,
+		MinStock:            item.MinStock,
+		ParLevel:            item.ParLevel,
+		SafetyStockDays:     item.SafetyStockDays,
+		OrderingCost:        item.OrderingCost,
+		HoldingCostAnnual:   item.HoldingCostAnnual,
+		LastUnitCost:        item.LastUnitCost,
+		LastSalePrice:       item.LastSalePrice,
+		Currency:            item.Currency,
+		AssetStatus:         item.AssetStatus,
+		MaintenanceNotes:    item.MaintenanceNotes,
+		NextMaintenanceDate: parsedMaintDate,
+	})
+}
+
+func normalizeOptionalAmount(ptr **string) error {
+	if *ptr == nil {
+		return nil
+	}
+	canon, _, err := ParseDecimalAmount(**ptr)
+	if err != nil {
+		return err
+	}
+	*ptr = &canon
+	return nil
+}
+
+// ValidateItemUOMRecord validates and normalizes an ItemUOM entity in place.
+func ValidateItemUOMRecord(uom *ItemUOM) error {
+	if uom == nil {
+		return fmt.Errorf("%w: uom is required", ErrValidation)
+	}
+	if !IsValidUUIDv7(uom.ID) {
+		return fmt.Errorf("%w: uom id must be a valid UUIDv7", ErrValidation)
+	}
+	if !IsValidUUIDv7(uom.WorkspaceID) {
+		return fmt.Errorf("%w: uom workspaceId must be a valid UUIDv7", ErrValidation)
+	}
+	if !IsValidUUIDv7(uom.ItemID) {
+		return fmt.Errorf("%w: uom itemId must be a valid UUIDv7", ErrValidation)
+	}
+
+	code, err := SanitizeText(uom.UOMCode)
+	if err != nil {
+		return err
+	}
+	uom.UOMCode = code
+
+	label, err := SanitizeText(uom.UOMLabel)
+	if err != nil {
+		return err
+	}
+	uom.UOMLabel = label
+
+	if uom.Barcode != nil {
+		bc, err := SanitizeText(*uom.Barcode)
+		if err != nil {
+			return err
+		}
+		uom.Barcode = &bc
+	}
+
+	return ValidateItemUOM(ItemUOMInput{
+		UOMCode:      uom.UOMCode,
+		UOMLabel:     uom.UOMLabel,
+		FactorToBase: uom.FactorToBase,
+		Barcode:      uom.Barcode,
+		UsageRole:    uom.UsageRole,
+	})
+}
+
+func validateJSONNoNUL(v any) error {
+	switch val := v.(type) {
+	case string:
+		if !utf8.ValidString(val) || strings.ContainsRune(val, 0) {
+			return fmt.Errorf("%w: customAttributes contains invalid UTF-8 or NUL byte", ErrValidation)
+		}
+	case []any:
+		for _, elem := range val {
+			if err := validateJSONNoNUL(elem); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for k, elem := range val {
+			if !utf8.ValidString(k) || strings.ContainsRune(k, 0) {
+				return fmt.Errorf("%w: customAttributes key contains invalid UTF-8 or NUL byte", ErrValidation)
+			}
+			if err := validateJSONNoNUL(elem); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

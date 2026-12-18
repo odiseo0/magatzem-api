@@ -54,8 +54,11 @@ func (k MovementKind) IsTransfer() bool {
 	return k == MovementTransferOut || k == MovementTransferIn
 }
 
-// ValidateDelta verifies the signed qty_delta rule enforced by ck_mag_mov_delta.
+// ValidateDelta verifies the signed qty_delta rule enforced by ck_mag_mov_delta and int4 bounds.
 func (k MovementKind) ValidateDelta(qtyDelta int) error {
+	if qtyDelta < -MaxInt32Qty || qtyDelta > MaxInt32Qty {
+		return fmt.Errorf("%w: qtyDelta out of 32-bit integer range", ErrValidation)
+	}
 	switch {
 	case !k.Valid():
 		return fmt.Errorf("%w: unsupported movementKind %q", ErrValidation, k)
@@ -222,4 +225,42 @@ func ValidateMovementRule(in MovementRuleInput) error {
 	}
 
 	return nil
+}
+
+// Movement represents an immutable append-only Kardex entry in magatzem.inventory_movements.
+type Movement struct {
+	ID                 uuid.UUID     `json:"id"`
+	WorkspaceID        uuid.UUID     `json:"workspaceId"`
+	ItemID             uuid.UUID     `json:"itemId"`
+	LocationID         uuid.UUID     `json:"locationId"`
+	TargetLocationID   *uuid.UUID    `json:"targetLocationId,omitempty"`
+	BatchID            *uuid.UUID    `json:"batchId,omitempty"`
+	RFIDTagID          *uuid.UUID    `json:"rfidTagId,omitempty"`
+	RestockOrderID     *uuid.UUID    `json:"restockOrderId,omitempty"`
+	CycleCountID       *uuid.UUID    `json:"cycleCountId,omitempty"`
+	ScanSessionID      *uuid.UUID    `json:"scanSessionId,omitempty"`
+	MovementKind       MovementKind  `json:"movementKind"`
+	CaptureMethod      CaptureMethod `json:"captureMethod"`
+	QtyDelta           int           `json:"qtyDelta"`
+	QtyBefore          int           `json:"qtyBefore"`
+	QtyAfter           int           `json:"qtyAfter"`
+	UnitCost           *string       `json:"unitCost,omitempty"`
+	UnitSalePrice      *string       `json:"unitSalePrice,omitempty"`
+	Currency           *string       `json:"currency,omitempty"`
+	Reason             *string       `json:"reason,omitempty"`
+	ActorUserID        *uuid.UUID    `json:"actorUserId,omitempty"`
+	IntegrationTokenID *uuid.UUID    `json:"integrationTokenId,omitempty"`
+	OperationID        *uuid.UUID    `json:"operationId,omitempty"`
+	OccurredAt         time.Time     `json:"occurredAt"`
+	CreatedAt          time.Time     `json:"createdAt"`
+}
+
+// RecordMovementResult carries the immutable Kardex rows and resulting balance/batch state.
+type RecordMovementResult struct {
+	Movements        []Movement     `json:"movements"`
+	StockBalances    []StockBalance `json:"stockBalances"`
+	Batches          []Batch        `json:"batches,omitempty"`
+	Item             *Item          `json:"item,omitempty"`
+	IdempotentReplay bool           `json:"-"`
+	RequestHash      string         `json:"-"`
 }
