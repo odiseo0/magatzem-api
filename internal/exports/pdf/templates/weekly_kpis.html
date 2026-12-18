@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Reporte Ejecutivo Semanal</title>
+<style>
+  @page { size: A4; margin: 18mm 12mm 18mm 12mm; }
+  body { font-family: 'DejaVu Sans', 'Liberation Sans', Arial, sans-serif; font-size: 9.5px; color: #0f172a; margin: 0; }
+  .num { font-variant-numeric: tabular-nums; text-align: right; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+  .kpi { border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 4px; padding: 10px; }
+  .kpi-title { font-size: 8px; text-transform: uppercase; color: #64748b; }
+  .kpi-val { font-size: 16px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; margin-bottom: 14px; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  th { background: #1e293b; color: #ffffff; text-align: left; padding: 5px 6px; font-size: 8.5px; }
+  th.num { text-align: right; }
+  td { border-bottom: 1px solid #e2e8f0; padding: 5px 6px; font-size: 9px; }
+</style>
+</head>
+<body>
+  <h1 style="margin:0 0 4px 0; font-size:15px;">Reporte Ejecutivo Semanal (KPIs · ABC · ROP/EOQ)</h1>
+  <div style="color:#475569; margin-bottom:10px; font-variant-numeric:tabular-nums;">Ventana de análisis: {{.WindowDays}} días · Moneda: {{.Currency}}</div>
+  <div class="kpis">
+    <div class="kpi"><div class="kpi-title">DOH (Días Inventario)</div><div class="kpi-val">{{.DOHDays}}</div></div>
+    <div class="kpi"><div class="kpi-title">% Quiebre Cat. A</div><div class="kpi-val">{{.CategoryAStockoutPct}}%</div></div>
+    <div class="kpi"><div class="kpi-title">Stock Muerto (&gt;90d)</div><div class="kpi-val">{{.DeadStockSKUs}} SKUs</div><div style="font-size:8.5px; color:#475569; font-variant-numeric:tabular-nums;">Valor: {{.DeadStockValue}}</div></div>
+    <div class="kpi"><div class="kpi-title">GMROI</div><div class="kpi-val">{{.GMROI}}</div></div>
+  </div>
+  <h2 style="font-size:12px; margin:8px 0 4px 0;">Clasificación ABC (Top SKUs)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Clase</th>
+        <th>SKU</th>
+        <th>Artículo</th>
+        <th class="num">Consumo</th>
+        <th class="num">Valor Consumo</th>
+        <th class="num">% Acum.</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .ABCRows}}
+      <tr>
+        <td><strong>{{.Class}}</strong></td>
+        <td>{{.SKU}}</td>
+        <td>{{.ItemName}}</td>
+        <td class="num">{{.ConsumptionQty}}</td>
+        <td class="num">{{.ConsumptionValue}}</td>
+        <td class="num">{{.CumulativePct}}%</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  <h2 style="font-size:12px; margin:8px 0 4px 0;">Recomendaciones de Reposición (ROP / EOQ)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>SKU</th>
+        <th>Artículo</th>
+        <th>Categoría</th>
+        <th class="num">Disponible</th>
+        <th class="num">ROP Sugerido</th>
+        <th class="num">EOQ Sugerido</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .ReplenishmentRows}}
+      <tr>
+        <td>{{.SKU}}</td>
+        <td>{{.ItemName}}</td>
+        <td>{{.Category}}</td>
+        <td class="num">{{.QtyAvailable}}</td>
+        <td class="num">{{.SuggestedROP}}</td>
+        <td class="num">{{.SuggestedEOQ}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</body>
+</html>

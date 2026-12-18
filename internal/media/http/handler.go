@@ -83,6 +83,9 @@ func (h *Handler) presignUpload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, ok := httputil.ParseStrictQuery(w, r); !ok {
+		return
+	}
 
 	var req presignUploadRequest
 	if err := httputil.DecodeJSON(w, r, &req, 0); err != nil {

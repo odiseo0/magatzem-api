@@ -20,6 +20,12 @@ import (
 	authhttp "github.com/odiseo0/magatzem-api/internal/auth/http"
 	authoidc "github.com/odiseo0/magatzem-api/internal/auth/oidc"
 	authrepo "github.com/odiseo0/magatzem-api/internal/auth/repository"
+	exportsapp "github.com/odiseo0/magatzem-api/internal/exports/application"
+	exportshttp "github.com/odiseo0/magatzem-api/internal/exports/http"
+	exportsrepo "github.com/odiseo0/magatzem-api/internal/exports/repository"
+	importsapp "github.com/odiseo0/magatzem-api/internal/imports/application"
+	importshttp "github.com/odiseo0/magatzem-api/internal/imports/http"
+	importsrepo "github.com/odiseo0/magatzem-api/internal/imports/repository"
 	invapp "github.com/odiseo0/magatzem-api/internal/inventory/application"
 	invdomain "github.com/odiseo0/magatzem-api/internal/inventory/domain"
 	invhttp "github.com/odiseo0/magatzem-api/internal/inventory/http"
@@ -31,6 +37,7 @@ import (
 	"github.com/odiseo0/magatzem-api/internal/platform/config"
 	"github.com/odiseo0/magatzem-api/internal/platform/db"
 	"github.com/odiseo0/magatzem-api/internal/platform/httputil"
+	"github.com/odiseo0/magatzem-api/internal/platform/pdf"
 	"github.com/odiseo0/magatzem-api/internal/platform/storage"
 	rfidapp "github.com/odiseo0/magatzem-api/internal/rfid/application"
 	rfidhttp "github.com/odiseo0/magatzem-api/internal/rfid/http"
@@ -128,6 +135,27 @@ func main() {
 	rfidSvc := rfidapp.NewService(pool, rfidRepo, auditRepo, wsSvc)
 	rfidScanSvc := rfidapp.NewScanService(pool, rfidRepo, movSvc, incSvc, auditRepo, wsSvc)
 	analyticsSvc := analyticsapp.NewService(pool, analyticsrepo.NewPostgresRepository(), wsSvc)
+	var pdfRenderer pdf.PDFRenderer
+	if cfg.Gotenberg.Enabled {
+		gotenbergClient, err := pdf.NewGotenbergClient(pdf.GotenbergConfig{
+			URL:               cfg.Gotenberg.URL,
+			Timeout:           cfg.Gotenberg.Timeout,
+			MaxConcurrency:    cfg.Gotenberg.MaxConcurrency,
+			BasicAuthUser:     cfg.Gotenberg.BasicAuthUser,
+			BasicAuthPassword: cfg.Gotenberg.BasicAuthPassword,
+		})
+		if err != nil {
+			logger.Error("configure gotenberg pdf client", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+		pdfRenderer = gotenbergClient
+	}
+	exportsSvc, err := exportsapp.NewService(pool, exportsrepo.NewPostgresRepository(), auditRepo, wsSvc, mediaSvc, analyticsSvc, pdfRenderer)
+	if err != nil {
+		logger.Error("initialize exports service", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+	importsSvc := importsapp.NewService(pool, importsrepo.NewPostgresRepository(), auditRepo, wsSvc, mediaSvc, locSvc, supSvc, itemSvc, movSvc, rfidSvc)
 	syncRepo := syncrepo.NewPostgresRepository()
 	syncReadSvc := syncapp.NewReadService(pool, syncRepo, wsSvc)
 	syncOpsSvc := syncapp.NewOperationsService(pool, syncRepo, wsSvc, locSvc, supSvc, itemSvc, movSvc)
@@ -162,8 +190,12 @@ func main() {
 	invhttp.NewRestockHandler(restockSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
 	rfidhttp.NewHandler(rfidSvc, rfidScanSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
 	analyticshttp.NewHandler(analyticsSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	exportshttp.NewHandler(exportsSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	importshttp.NewHandler(importsSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
 	sigCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
+	exportsSvc.StartWorker(sigCtx, 2, logger)
+	importsSvc.StartWorker(sigCtx, 2, logger)
 
 	synchttp.NewHandler(syncReadSvc, syncOpsSvc, authMw, wsSvc, logger).
 		WithConflictService(syncConflictSvc).
@@ -211,6 +243,8 @@ func main() {
 			logger.Error("http server stop error", slog.String("error", serveErr.Error()))
 			os.Exit(1)
 		}
+		exportsSvc.WaitWorker()
+		importsSvc.WaitWorker()
 	}
 
 	logger.Info("http server stopped")
@@ -220,8 +254,12 @@ type mediaReadyAdapter struct {
 	svc *mediaapp.Service
 }
 
-func (a mediaReadyAdapter) EnsureReadyMediaTx(ctx context.Context, tx db.DBTX, workspaceID, mediaID uuid.UUID) error {
-	err := a.svc.EnsureReadyMediaTx(ctx, tx, workspaceID, mediaID)
+func (a mediaReadyAdapter) EnsureReadyMediaWithPurposesTx(ctx context.Context, tx db.DBTX, workspaceID, mediaID uuid.UUID, purposes ...string) error {
+	mediaPurposes := make([]mediadomain.Purpose, len(purposes))
+	for i, p := range purposes {
+		mediaPurposes[i] = mediadomain.Purpose(p)
+	}
+	err := a.svc.EnsureReadyMediaWithPurposesTx(ctx, tx, workspaceID, mediaID, mediaPurposes...)
 	if errors.Is(err, mediadomain.ErrMediaNotConfirmed) {
 		return invdomain.ErrMediaNotConfirmed
 	}

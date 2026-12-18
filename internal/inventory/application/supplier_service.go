@@ -260,7 +260,7 @@ func (s *SupplierService) execCreateSupplierTx(
 		return domain.Supplier{}, 0, err
 	}
 
-	seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "supplier", saved.ID, "upsert", saved, now)
+	seq, err := emitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "supplier", saved.ID, "upsert", saved, now)
 	if err != nil {
 		return domain.Supplier{}, 0, fmt.Errorf("append supplier sync change: %w", err)
 	}
@@ -398,7 +398,7 @@ func (s *SupplierService) execUpdateSupplierTx(
 		return domain.Supplier{}, 0, err
 	}
 
-	seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "supplier", saved.ID, "upsert", saved, now)
+	seq, err := emitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "supplier", saved.ID, "upsert", saved, now)
 	if err != nil {
 		return domain.Supplier{}, 0, fmt.Errorf("append supplier sync change: %w", err)
 	}

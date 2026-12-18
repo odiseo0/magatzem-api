@@ -81,6 +81,14 @@ func buildOpenAPIParameters() map[string]any {
 		"OrderIDPath":      pathUUIDParam("orderId"),
 		"TagIDPath":        pathUUIDParam("tagId"),
 		"OperationIDPath":  pathUUIDParam("operationId"),
+		"JobIDPath":        pathUUIDParam("jobId"),
+		"TemplateIDPath":   pathUUIDParam("templateId"),
+		"TemplateEntityPath": map[string]any{
+			"name":     "entity",
+			"in":       "path",
+			"required": true,
+			"schema":   map[string]any{"$ref": "#/components/schemas/ImportEntityKind"},
+		},
 		"ProfilePath": map[string]any{
 			"name":     "profile",
 			"in":       "path",
@@ -770,6 +778,172 @@ func buildOpenAPIPaths() map[string]any {
 				},
 			),
 		},
+		"/v1/imports/templates/{entity}/xlsx": map[string]any{
+			"get": wsOp("downloadImportTemplate", "Download smart .xlsx import template with Text (@) ID columns and dropdown validations (human inventory_manage)", "imports",
+				[]any{paramRef("TemplateEntityPath")},
+				nil,
+				map[string]any{
+					"200": binaryResp("Smart Excel import template (.xlsx)", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+				},
+			),
+		},
+		"/v1/restock-orders/{orderId}/pdf": map[string]any{
+			"get": wsOp("getRestockOrderPDF", "Render synchronous supplier restock order PDF via Gotenberg v8 (human inventory_read)", "exports",
+				[]any{paramRef("OrderIDPath")},
+				nil,
+				map[string]any{
+					"200": binaryResp("Restock order PDF", "application/pdf"),
+					"404": errRef("NotFound"),
+					"503": errRef("ServiceUnavailable"),
+				},
+			),
+		},
+		"/v1/cycle-counts/{cycleCountId}/pdf": map[string]any{
+			"get": wsOp("getCycleCountPDF", "Render synchronous cycle count report PDF via Gotenberg v8 (human inventory_read)", "exports",
+				[]any{paramRef("CycleCountIDPath")},
+				nil,
+				map[string]any{
+					"200": binaryResp("Cycle count PDF", "application/pdf"),
+					"404": errRef("NotFound"),
+					"503": errRef("ServiceUnavailable"),
+				},
+			),
+		},
+		"/v1/analytics/weekly-kpis/pdf": map[string]any{
+			"get": wsOp("getWeeklyKPIsPDF", "Render synchronous Monday executive weekly KPI summary PDF via Gotenberg v8 (human analytics_read)", "exports",
+				nil,
+				nil,
+				map[string]any{
+					"200": binaryResp("Weekly KPIs PDF", "application/pdf"),
+					"503": errRef("ServiceUnavailable"),
+				},
+			),
+		},
+		"/v1/exports/labels/pdf": map[string]any{
+			"post": wsOp("renderLabelsPDF", "Render synchronous QR and Code128 label sheet PDF via Gotenberg v8 (human inventory_read)", "exports",
+				nil,
+				reqBody("RenderLabelsPDFRequest"),
+				map[string]any{
+					"200": binaryResp("QR/Code128 label sheets PDF", "application/pdf"),
+					"503": errRef("ServiceUnavailable"),
+				},
+			),
+		},
+		"/v1/exports": map[string]any{
+			"post": wsOp("createExportJob", "Enqueue asynchronous Excel/CSV/PDF report export job (human inventory_read or analytics_read)", "exports",
+				nil,
+				reqBody("CreateExportRequest"),
+				map[string]any{
+					"202": jsonResp("Queued export job", refSchema("ExportJob")),
+					"503": errRef("ServiceUnavailable"),
+				},
+			),
+		},
+		"/v1/exports/{jobId}": map[string]any{
+			"get": wsOp("getExportJob", "Inspect async export job status and metadata (human inventory_read or analytics_read)", "exports",
+				[]any{paramRef("JobIDPath")},
+				nil,
+				map[string]any{
+					"200": jsonResp("Export job status", refSchema("ExportJob")),
+					"404": errRef("NotFound"),
+				},
+			),
+		},
+		"/v1/exports/{jobId}/download": map[string]any{
+			"get": wsOp("downloadExportJob", "Issue presigned Garage S3 download URL for a completed export_report artifact", "exports",
+				[]any{paramRef("JobIDPath")},
+				nil,
+				map[string]any{
+					"200": jsonResp("Presigned export download URL", refSchema("PresignDownloadResponse")),
+					"404": errRef("NotFound"),
+					"409": errRef("Conflict"),
+					"503": errRef("ServiceUnavailable"),
+				},
+			),
+		},
+		"/v1/imports": map[string]any{
+			"post": wsOp("createImportJob", "Inspect uploaded import_file magic bytes/encoding/delimiter/date1904 and create staged import job (human inventory_manage)", "imports",
+				nil,
+				reqBody("CreateImportJobRequest"),
+				map[string]any{
+					"201": jsonResp("Previewed import job", refSchema("ImportJob")),
+					"404": errRef("NotFound"),
+					"409": errRef("Conflict"),
+					"503": errRef("ServiceUnavailable"),
+				},
+			),
+		},
+		"/v1/imports/{jobId}": map[string]any{
+			"get": wsOp("getImportJob", "Fetch import job status and up to 100 sample staged error rows (human inventory_manage)", "imports",
+				[]any{paramRef("JobIDPath")},
+				nil,
+				map[string]any{
+					"200": jsonResp("Import job detail", refSchema("ImportJobDetail")),
+					"404": errRef("NotFound"),
+				},
+			),
+		},
+		"/v1/imports/{jobId}/validate": map[string]any{
+			"post": wsOp("validateImportJob", "Run streaming dry-run validation against PostgreSQL batch lookups and generate error_report.xlsx (human inventory_manage)", "imports",
+				[]any{paramRef("JobIDPath")},
+				reqBody("ValidateImportJobRequest"),
+				map[string]any{
+					"200": jsonResp("Validated import job detail", refSchema("ImportJobDetail")),
+					"404": errRef("NotFound"),
+					"409": errRef("Conflict"),
+					"503": errRef("ServiceUnavailable"),
+				},
+			),
+		},
+		"/v1/imports/{jobId}/commit": map[string]any{
+			"post": wsOp("commitImportJob", "Enqueue idempotent transactional commit for a validated import job (human inventory_manage)", "imports",
+				[]any{paramRef("JobIDPath")},
+				nil,
+				map[string]any{
+					"202": jsonResp("Committing or completed import job", refSchema("ImportJob")),
+					"404": errRef("NotFound"),
+					"409": errRef("Conflict"),
+				},
+			),
+		},
+		"/v1/imports/{jobId}/error-report": map[string]any{
+			"get": wsOp("downloadImportErrorReport", "Issue presigned Garage S3 download URL for job error_report.xlsx (human inventory_manage)", "imports",
+				[]any{paramRef("JobIDPath")},
+				nil,
+				map[string]any{
+					"200": jsonResp("Presigned error_report.xlsx download URL", refSchema("PresignDownloadResponse")),
+					"404": errRef("NotFound"),
+					"503": errRef("ServiceUnavailable"),
+				},
+			),
+		},
+		"/v1/imports/mapping-templates": map[string]any{
+			"get": wsOp("listImportMappingTemplates", "List reusable column mapping templates for the workspace (human inventory_manage)", "imports",
+				[]any{queryParam("entityKind", false, refSchema("ImportEntityKind"))},
+				nil,
+				map[string]any{
+					"200": jsonResp("Saved mapping templates", refSchema("MappingTemplateListResponse")),
+				},
+			),
+			"post": wsOp("createImportMappingTemplate", "Save reusable import column mapping template (human inventory_manage)", "imports",
+				nil,
+				reqBody("CreateMappingTemplateRequest"),
+				map[string]any{
+					"201": jsonResp("Created mapping template", refSchema("ImportMappingTemplate")),
+					"409": errRef("Conflict"),
+				},
+			),
+		},
+		"/v1/imports/mapping-templates/{templateId}": map[string]any{
+			"delete": wsOp("deleteImportMappingTemplate", "Delete an import mapping template from the workspace (human inventory_manage)", "imports",
+				[]any{paramRef("TemplateIDPath")},
+				nil,
+				map[string]any{
+					"204": map[string]any{"description": "Mapping template deleted"},
+					"404": errRef("NotFound"),
+				},
+			),
+		},
 	}
 }
 
@@ -863,6 +1037,20 @@ func jsonResp(description string, schema map[string]any) map[string]any {
 		"content": map[string]any{
 			"application/json": map[string]any{
 				"schema": schema,
+			},
+		},
+	}
+}
+
+func binaryResp(description, mediaType string) map[string]any {
+	return map[string]any{
+		"description": description,
+		"content": map[string]any{
+			mediaType: map[string]any{
+				"schema": map[string]any{
+					"type":   "string",
+					"format": "binary",
+				},
 			},
 		},
 	}

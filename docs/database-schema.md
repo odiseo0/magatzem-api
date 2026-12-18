@@ -54,8 +54,9 @@ El servidor (`magatzem-api`) utiliza **PostgreSQL 16+** bajo el esquema dedicado
 ### 2.2 Almacenamiento de Medios (Garage S3)
 
 5. **`media_assets`**
-   * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`, `RESTRICT`), `bucket` (`text` NOT NULL), `object_key` (`text` NOT NULL), `purpose` (`text` NOT NULL, `CHECK (purpose IN ('item_photo', 'incident_photo', 'document'))`), `mime_type` (`text` NOT NULL, `CHECK (btrim(mime_type) <> '')`), `byte_size` (`bigint` NOT NULL, `CHECK (byte_size > 0)`), `sha256` (`text` opcional, `CHECK (sha256 IS NULL OR sha256 ~ '^[0-9a-f]{64}$')`), `status` (`text` NOT NULL DEFAULT `'pending_upload'`, `CHECK (status IN ('pending_upload', 'ready', 'deleted'))`), `created_by_user_id` (`uuid` NOT NULL, FK a `users`), `confirmed_at` (`timestamptz` opcional), `created_at`, `updated_at`.
+   * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`, `RESTRICT`), `bucket` (`text` NOT NULL), `object_key` (`text` NOT NULL), `purpose` (`text` NOT NULL, `CHECK (purpose IN ('item_photo', 'incident_photo', 'document', 'import_file', 'export_report'))`, ampliado en `0008`), `mime_type` (`text` NOT NULL, `CHECK (btrim(mime_type) <> '')`), `byte_size` (`bigint` NOT NULL, `CHECK (byte_size > 0)`), `sha256` (`text` opcional, `CHECK (sha256 IS NULL OR sha256 ~ '^[0-9a-f]{64}$')`), `status` (`text` NOT NULL DEFAULT `'pending_upload'`, `CHECK (status IN ('pending_upload', 'ready', 'deleted'))`), `created_by_user_id` (`uuid` NOT NULL, FK a `users`), `confirmed_at` (`timestamptz` opcional), `created_at`, `updated_at`.
    * Claves/índices: `UNIQUE (workspace_id, id)`, `UNIQUE (bucket, object_key)`, índice `ix_mag_media_status` sobre `(workspace_id, status, created_at DESC)`.
+   * Política recomendada de retención TTL en Garage para futuros workers de purga: `7` días para `export_report` (reportes generados por `/v1/exports`) y `30` días para `import_file` y reportes de error (`error_report.xlsx` almacenado como `export_report` asociado a `import_jobs.error_report_media_id`).
 
 ---
 
@@ -158,6 +159,31 @@ El servidor (`magatzem-api`) utiliza **PostgreSQL 16+** bajo el esquema dedicado
 22. **`audit_events`** *(append-only para `magatzem_runtime`: solo `SELECT, INSERT`)*
     * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`), `actor_user_id` (`uuid` opcional, FK a `users`), `integration_token_id` (`uuid` opcional, FK compuesta a `integration_tokens`), `event_type` (`text` NOT NULL), `entity_type` (`text` NOT NULL), `entity_id` (`uuid` opcional), `metadata_json` (`jsonb` NOT NULL DEFAULT `'{}'::jsonb`), `occurred_at` (`timestamptz` NOT NULL DEFAULT `CURRENT_TIMESTAMP`).
     * Índices: `ix_mag_audit_ws` sobre `(workspace_id, occurred_at DESC, id)`.
+
+---
+
+### 2.8 Cargas Masivas y Exportaciones Asíncronas (`0008`)
+
+23. **`import_jobs`**
+    * Propósito: ciclo de vida de trabajos de importación masiva `.xlsx`/`.csv` (`uploaded` → `previewed` → `validated` → `committing` → `completed` / `completed_with_errors` / `failed`).
+    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`), `entity_kind` (`text` NOT NULL, `CHECK (entity_kind IN ('locations', 'suppliers', 'items', 'item_uoms', 'rfid_tags', 'initial_stock'))`), `source_media_id` (`uuid` NOT NULL, FK compuesta a `media_assets`), `error_report_media_id` (`uuid` opcional, FK compuesta a `media_assets`), `file_format` (`'xlsx' | 'csv'`), `sheet_name`, `header_row` (`1..20`), `encoding_used` (`'utf-8' | 'windows-1252' | 'utf-16le' | 'utf-16be'`), `delimiter_used` (`',' | ';' | '\t'`), `import_mode` (`'create_only' | 'upsert'`), `commit_policy` (`'all_or_nothing' | 'valid_only'`), `date_format` (`'iso' | 'dmy' | 'mdy'`), `decimal_format` (`'dot_decimal' | 'comma_decimal'`), `mapping_json` (`jsonb`), `preview_json` (`jsonb`), `warnings_json` (`jsonb`), `status`, contadores (`total_rows`, `valid_rows`, `error_rows`, `committed_rows`, `skipped_rows`), `error_summary`, `created_by_user_id` (`uuid` NOT NULL, FK a `users`), `started_at`, `finished_at`, `created_at`, `updated_at`.
+    * Regla `ck_mag_ij_init_rules`: cuando `entity_kind = 'initial_stock'`, exige `import_mode = 'create_only'` y `commit_policy = 'all_or_nothing'`.
+    * Claves/índices: `UNIQUE (workspace_id, id)`, `ix_mag_ij_ws_created`, índice parcial `ix_mag_ij_committing` sobre `(created_at ASC, id) WHERE status = 'committing'`.
+
+24. **`import_job_rows`**
+    * Propósito: filas normalizadas en *staging* tras `Dry-Run` con idempotencia real por fila y chunk.
+    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL), `import_job_id` (`uuid` NOT NULL, FK compuesta a `import_jobs` con `ON DELETE CASCADE`), `row_number` (`integer >= 1`), `row_operation_id` (`uuid` NOT NULL UUIDv7), `row_status` (`'pending' | 'valid' | 'error' | 'committed' | 'skipped'`), `natural_key` (`text` opcional), `raw_json` (`jsonb`), `normalized_json` (`jsonb` opcional), `errors_json` (`jsonb` array), `committed_entity_id` (`uuid` opcional UUIDv7), `created_at`, `updated_at`.
+    * Claves/índices: `UNIQUE (workspace_id, id)`, `UNIQUE (workspace_id, import_job_id, row_number)`, `UNIQUE (workspace_id, import_job_id, row_operation_id)`, `ix_mag_ijr_job_status`.
+
+25. **`import_mapping_templates`**
+    * Propósito: plantillas reutilizables de mapeo de columnas por proveedor o formato recurrente.
+    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL), `entity_kind`, `name` (`text` NOT NULL), `mapping_json` (`jsonb`), `options_json` (`jsonb`), `created_by_user_id` (`uuid` NOT NULL, FK a `users`), `created_at`, `updated_at`.
+    * Claves/índices: `UNIQUE (workspace_id, id)`, `uq_mag_imt_ws_ent_name` sobre `(workspace_id, entity_kind, lower(btrim(name)))`.
+
+26. **`export_jobs`**
+    * Propósito: trabajos asíncronos de exportación `.xlsx`/`.csv`/`.pdf` procesados mediante `FOR UPDATE SKIP LOCKED` y respaldados en Garage S3.
+    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL), `report_kind` (`'inventory_stock' | 'kardex_movements' | 'catalog_visual' | 'abc_classification' | 'replenishment' | 'weekly_kpis'`), `format` (`'xlsx' | 'csv' | 'pdf'`), `params_json` (`jsonb`), `status` (`'queued' | 'running' | 'completed' | 'failed'`), `result_media_id` (`uuid` opcional, FK compuesta a `media_assets`), `row_count`, `error_message`, `created_by_user_id` (`uuid` NOT NULL, FK a `users`), `started_at`, `finished_at`, `expires_at` (`timestamptz` opcional, TTL recomendado `7` días), `created_at`, `updated_at`.
+    * Claves/índices: `UNIQUE (workspace_id, id)`, `ix_mag_ej_ws_created`, índice parcial `ix_mag_ej_queue` sobre `(created_at ASC, id) WHERE status IN ('queued', 'running')`.
 
 ---
 

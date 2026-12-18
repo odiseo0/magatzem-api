@@ -18,6 +18,7 @@ import (
 	invapp "github.com/odiseo0/magatzem-api/internal/inventory/application"
 	invdomain "github.com/odiseo0/magatzem-api/internal/inventory/domain"
 	invrepo "github.com/odiseo0/magatzem-api/internal/inventory/repository"
+	"github.com/odiseo0/magatzem-api/internal/platform/db"
 	"github.com/odiseo0/magatzem-api/internal/platform/dbtest"
 	"github.com/odiseo0/magatzem-api/internal/platform/httputil"
 	"github.com/odiseo0/magatzem-api/internal/rfid/application"
@@ -428,5 +429,101 @@ func TestRFIDTagsAndScanSessionsBurstAllDirections(t *testing.T) {
 	})
 	if recZeroScan.Code != http.StatusForbidden {
 		t.Fatalf("zero-perm human POST scan-session status=%d body=%s, want 403", recZeroScan.Code, recZeroScan.Body.String())
+	}
+}
+
+func TestRFIDServiceRespectsDeferredSyncCollectorInTx(t *testing.T) {
+	pool, ctx := dbtest.OpenEphemeralDB(t, 6)
+	auditRepo := auditrepo.NewPostgresRepository()
+	wsSvc := wsapp.NewService(pool, wsrepo.NewPostgresRepository(), auditRepo)
+	invRepo := invrepo.NewPostgresRepository()
+	locSvc := invapp.NewLocationService(pool, invRepo, auditRepo, wsSvc)
+	rfidRepo := repository.NewPostgresRepository()
+	rfidSvc := application.NewService(pool, rfidRepo, auditRepo, wsSvc)
+
+	userID := mustV7(t)
+	wsID := mustV7(t)
+	if _, err := pool.Exec(ctx, `INSERT INTO magatzem.users (id, email, full_name, password_hash, status) VALUES ($1, $2, 'RFID Defer', 'hash', 'active')`, userID, "rfid-def-"+userID.String()+"@magatzem.test"); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO magatzem.workspaces (id, name, time_zone, default_currency) VALUES ($1, 'RFID Defer WS', 'UTC', 'EUR')`, wsID); err != nil {
+		t.Fatalf("insert ws: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO magatzem.workspace_members (id, workspace_id, user_id, role, inventory_read, inventory_use, inventory_manage, analytics_read, status) VALUES ($1, $2, $3, 'owner', 'granted', 'granted', 'granted', 'granted', 'active')`, mustV7(t), wsID, userID); err != nil {
+		t.Fatalf("insert member: %v", err)
+	}
+	principal := authdomain.Principal{Kind: authdomain.PrincipalUser, UserID: userID}
+
+	if err := db.WithTx(ctx, pool, func(ctx context.Context, tx db.DBTX) error {
+		defCtx, collector, _ := invapp.WithDeferredSyncChanges(ctx)
+		loc, seq, err := locSvc.CreateTx(defCtx, tx, principal, wsID, invapp.CreateLocationInput{
+			Name:         "Dock Defer",
+			Code:         "DOCK-DEF",
+			LocationType: invdomain.LocationTypeWarehouse,
+		})
+		if err != nil {
+			return err
+		}
+		if seq != 0 || collector.Len() != 1 {
+			t.Fatalf("expected deferred location seq=0 len=1, got seq=%d len=%d", seq, collector.Len())
+		}
+
+		tag, seq, err := rfidSvc.CreateTx(defCtx, tx, principal, wsID, application.CreateTagInput{
+			EPC:        "E280DEFER0001",
+			TagType:    domain.TagTypeUHF,
+			TargetType: domain.TargetLocation,
+			LocationID: &loc.ID,
+		})
+		if err != nil {
+			return err
+		}
+		if seq != 0 || collector.Len() != 2 {
+			t.Fatalf("expected deferred rfid_tag create seq=0 len=2, got seq=%d len=%d", seq, collector.Len())
+		}
+
+		newStatus := domain.TagStatusDamaged
+		_, seq, err = rfidSvc.UpdateTx(defCtx, tx, principal, wsID, tag.ID, application.UpdateTagInput{
+			ExpectedVersion: tag.Version,
+			Status:          &newStatus,
+		})
+		if err != nil {
+			return err
+		}
+		if seq != 0 || collector.Len() != 3 {
+			t.Fatalf("expected deferred rfid_tag update seq=0 len=3, got seq=%d len=%d", seq, collector.Len())
+		}
+
+		var preFlushCount int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM magatzem.sync_change_log WHERE workspace_id = $1`, wsID).Scan(&preFlushCount); err != nil {
+			return err
+		}
+		if preFlushCount != 0 {
+			t.Fatalf("expected 0 sync_change_log rows before flush, got %d", preFlushCount)
+		}
+
+		maxSeq, err := invapp.FlushDeferredSyncChanges(defCtx, tx, rfidRepo, collector)
+		if err != nil || maxSeq == 0 {
+			return err
+		}
+
+		rows, err := tx.Query(ctx, `SELECT entity_type FROM magatzem.sync_change_log WHERE workspace_id = $1 ORDER BY seq ASC`, wsID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var got []string
+		for rows.Next() {
+			var et string
+			if err := rows.Scan(&et); err != nil {
+				return err
+			}
+			got = append(got, et)
+		}
+		if len(got) != 3 || got[0] != "location" || got[1] != "rfid_tag" || got[2] != "rfid_tag" {
+			t.Fatalf("unexpected sync order after flush: %v", got)
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatalf("rfid deferred sync tx: %v", err)
 	}
 }

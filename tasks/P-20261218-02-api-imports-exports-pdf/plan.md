@@ -1,6 +1,6 @@
 # P-20261218-02-api-imports-exports-pdf: Cargas Masivas (Excel/CSV), Exportación Segura y PDFs con Gotenberg (`magatzem-api`)
 
-**Status:** Draft
+**Status:** Completed
 **Created:** 2026-12-18
 **Updated:** 2026-12-18
 **Task list:** [todo.md](todo.md)
@@ -34,7 +34,7 @@ Implementar en `magatzem-api` las capacidades completas de importación masiva b
 1. **Propiedad por componente y límites hexagonales:**
    - `internal/platform/storage`: extiende `ObjectStore` con `GetObject`, `PutObject` y `DeleteObject` (streaming acotado con timeout propio gobernado por `context.Context`, separado del timeout `10s` de presign/head).
    - `internal/platform/pdf`: cliente `GotenbergClient` tras interfaz estrecha `PDFRenderer` con semáforo de concurrencia, límite síncrono **`20s`** (`< HTTP_WRITE_TIMEOUT=30s`) y arranque opcional sin `GOTENBERG_URL` (`503` con `code: "INTERNAL_ERROR"` en endpoints PDF; Excel/CSV siguen operativos). Credenciales opcionales separadas de la URL y redactadas en `LogValue()`/`String()`.
-   - `internal/exports/{domain,excel,pdf,repository,application,http}`: `domain` puro (sanitizador OWASP CSV/Formula Injection, validadores, SVG inline QR/Code128); dueño de `GET /v1/imports/templates/{entity}` *(segmento entero compatible con `http.ServeMux` Go 1.22+, nunca `{entity}.xlsx`)*, exportaciones PDF síncronas y jobs asíncronos `/v1/exports*`.
+   - `internal/exports/{domain,excel,pdf,repository,application,http}`: `domain` puro (sanitizador OWASP CSV/Formula Injection, validadores, SVG inline QR/Code128); dueño de `GET /v1/imports/templates/{entity}/xlsx` *(segmento entero compatible con `http.ServeMux` Go 1.22+ sin colisión con `/v1/imports/{jobId}/error-report`, nunca `{entity}.xlsx`)*, exportaciones PDF síncronas y jobs asíncronos `/v1/exports*`.
    - `internal/imports/{domain,reader,repository,application,http}`: `domain` puro (validación *magic bytes* `PK\x03\x04` / CSV sin `\x00`, BOM/Windows-1252/UTF-16, autodetección `;`/`,`/`\t`, montos exactos en centavos sin `float64`, fechas 1900/1904 + `dateFormat`, rechazo de notación científica y fórmulas rotas, sinónimos y `custom_attributes` opt-in). Consume `*Tx` existentes (`LocationService`, `SupplierService`, `ItemService`, `MovementService.RecordTx`, `rfid/application.Service`) sin importar `inventory/repository` ni `rfid/repository`.
 2. **Aislamiento RBAC y ciclo de vida de `media_assets`:**
    - `POST /v1/media/presign-upload` y `POST /v1/media/{mediaId}/confirm`: **exigen `inventory_manage`** cuando `purpose = "import_file"` y **rechazan `purpose = "export_report"`** (`400 VALIDATION_ERROR`).
@@ -51,7 +51,7 @@ Implementar en `magatzem-api` las capacidades completas de importación masiva b
    - Catálogo único de entidades importables: `locations`, `suppliers`, `items`, `item_uoms`, `rfid_tags`, `initial_stock`. Topes: `25 MiB` por archivo, `2,000` filas para `initial_stock` y `all_or_nothing` (validado en `Validate`), `25,000` filas para maestros en `valid_only` (chunks de `200` filas).
    - Worker acotado en `cmd/api`: reclama jobs `queued` mediante `FOR UPDATE SKIP LOCKED`, ejecuta con `context` desacoplado de la petición HTTP, recupera jobs atascados en `running`/`committing` al arrancar y drena ordenadamente con `sigCtx`.
    - Endpoints nuevos congelados (`T10`, `T17`, `T18`):
-     - Síncronos: `GET /v1/imports/templates/{entity}` (`inventory_manage`), `GET /v1/restock-orders/{orderId}/pdf` (`inventory_read`), `GET /v1/cycle-counts/{cycleCountId}/pdf` (`inventory_read`), `GET /v1/analytics/weekly-kpis/pdf` (`analytics_read`), `POST /v1/exports/labels/pdf` (`inventory_read`).
+     - Síncronos: `GET /v1/imports/templates/{entity}/xlsx` (`inventory_manage`), `GET /v1/restock-orders/{orderId}/pdf` (`inventory_read`), `GET /v1/cycle-counts/{cycleCountId}/pdf` (`inventory_read`), `GET /v1/analytics/weekly-kpis/pdf` (`analytics_read`), `POST /v1/exports/labels/pdf` (`inventory_read`).
      - Asíncronos Exports (`human-only`): `POST /v1/exports`, `GET /v1/exports/{jobId}`, `GET /v1/exports/{jobId}/download` (`analytics_read` o `inventory_read` según `reportKind`).
      - Imports (`human-only` + `inventory_manage`): `POST /v1/imports`, `GET /v1/imports/{jobId}`, `POST /v1/imports/{jobId}/validate`, `POST /v1/imports/{jobId}/commit`, `GET /v1/imports/{jobId}/error-report`, `GET /v1/imports/mapping-templates`, `POST /v1/imports/mapping-templates`, `DELETE /v1/imports/mapping-templates/{templateId}`.
 5. **Archivos compartidos y orden de congelación antes de trabajo en paralelo:**
@@ -92,47 +92,47 @@ Phase 3D (Contratos y Cierre):
 ## Task List
 
 ### Phase 3A: Infraestructura Media/Storage, Purpose Guard y Gotenberg v8
-- [ ] `T01`: Crear migración `0008_imports_exports_media_purposes.sql`, actualizar `TestSchemaIntegrityAudit` (`tableCount=28`) y documentar en `docs/database-schema.md`
-- [ ] `T02`: Extender `internal/platform/storage` (`GetObject`, `PutObject`, `DeleteObject`, timeouts streaming) y actualizar mocks S3
-- [ ] `T03`: Endurecer `internal/media` (`import_file` / `export_report`, `PermInventoryManage`, bloqueo `403` en `presign-download`, `InsertReady` / `MarkDeleted`)
-- [ ] `T04`: Aplicar validación por `purpose` en `Inventory` (`EnsureReadyMediaWithPurposesTx`, `CheckMediaReady`, `mediaReadyAdapter`)
-- [ ] `T05`: Añadir configuración opcional `GOTENBERG_*`, implementar `internal/platform/pdf` (`GotenbergClient` `20s`) y crear `docker/gotenberg/Dockerfile` (`8.32+`)
+- [x] `T01`: Crear migración `0008_imports_exports_media_purposes.sql`, actualizar `TestSchemaIntegrityAudit` (`tableCount=28`) y documentar en `docs/database-schema.md`
+- [x] `T02`: Extender `internal/platform/storage` (`GetObject`, `PutObject`, `DeleteObject`, timeouts streaming) y actualizar mocks S3
+- [x] `T03`: Endurecer `internal/media` (`import_file` / `export_report`, `PermInventoryManage`, bloqueo `403` en `presign-download`, `InsertReady` / `MarkDeleted`)
+- [x] `T04`: Aplicar validación por `purpose` en `Inventory` (`EnsureReadyMediaWithPurposesTx`, `CheckMediaReady`, `mediaReadyAdapter`)
+- [x] `T05`: Añadir configuración opcional `GOTENBERG_*`, implementar `internal/platform/pdf` (`GotenbergClient` `20s`) y crear `docker/gotenberg/Dockerfile` (`8.32+`)
 
 ### C01: Infraestructura base, media RBAC y Gotenberg verificados
-- [ ] `go vet ./...`, `go build ./cmd/api` y tests de `platform/db` (`TestMigration` + `TestSchemaIntegrityAudit`), `platform/storage`, `platform/pdf`, `platform/config`, `media` e `inventory` en verde
-- [ ] Confirmado bloqueo RBAC `403` en `presign-download` y `409 MEDIA_NOT_CONFIRMED` ante `purpose` incorrecto
+- [x] `go vet ./...`, `go build ./cmd/api` y tests de `platform/db` (`TestMigration` + `TestSchemaIntegrityAudit`), `platform/storage`, `platform/pdf`, `platform/config`, `media` e `inventory` en verde
+- [x] Confirmado bloqueo RBAC `403` en `presign-download` y `409 MEDIA_NOT_CONFIRMED` ante `purpose` incorrecto
 - [ ] Revisión y aprobación del usuario
 
 ### Phase 3B: Exportación Excel/CSV, Plantillas Inteligentes y PDFs de Negocio
-- [ ] `T06`: Añadir `excelize/v2 >= v2.11.0` e implementar `internal/exports/domain` puro (sanitización OWASP Formula Injection, enums, SVG inline QR/Code128)
-- [ ] `T07`: Implementar `internal/exports/excel` (`StreamWriter`, CSV UTF-8 BOM y generador de plantillas inteligentes `.xlsx`)
-- [ ] `T08`: Implementar plantillas `html/template` operativas para Gotenberg v8 (Orden de Reposición, Kardex, Conteo Cíclico, Reporte Ejecutivo KPIs/ABC)
-- [ ] `T09`: Implementar plantillas `html/template` visuales para Gotenberg v8 (Catálogo Visual con fotos locales adjuntas y Planchas de Etiquetas QR/Code128)
-- [ ] `T10`: Implementar `internal/exports/{repository,application,http}`, worker `FOR UPDATE SKIP LOCKED` y cableado en `cmd/api/main.go`
+- [x] `T06`: Añadir `excelize/v2 >= v2.11.0` e implementar `internal/exports/domain` puro (sanitización OWASP Formula Injection, enums, SVG inline QR/Code128)
+- [x] `T07`: Implementar `internal/exports/excel` (`StreamWriter`, CSV UTF-8 BOM y generador de plantillas inteligentes `.xlsx`)
+- [x] `T08`: Implementar plantillas `html/template` operativas para Gotenberg v8 (Orden de Reposición, Kardex, Conteo Cíclico, Reporte Ejecutivo KPIs/ABC)
+- [x] `T09`: Implementar plantillas `html/template` visuales para Gotenberg v8 (Catálogo Visual con fotos locales adjuntas y Planchas de Etiquetas QR/Code128)
+- [x] `T10`: Implementar `internal/exports/{repository,application,http}`, worker `FOR UPDATE SKIP LOCKED` y cableado en `cmd/api/main.go`
 
 ### C02: Exportaciones Excel/CSV y PDFs verificados
-- [ ] `go vet ./...`, `go build ./cmd/api` y `go test -count=1 -v ./internal/exports/...` en verde (incluyendo Formula Injection, XSS escape, RBAC `analytics_read` vs `inventory_read` y worker asíncrono)
+- [x] `go vet ./...`, `go build ./cmd/api` y `go test -count=1 -v ./internal/exports/...` en verde (incluyendo Formula Injection, XSS escape, RBAC `analytics_read` vs `inventory_read` y worker asíncrono)
 - [ ] Revisión y aprobación del usuario
 
 ### Phase 3C: Cargas Masivas Blindadas (`Staging`, `Dry-Run`, `Commit` Idempotente)
-- [ ] `T11`: Implementar `internal/imports/domain` puro (*magic bytes*, BOM/Windows-1252/UTF-16, `;`/`,`/`\t`, centavos exactos, fechas 1900/1904 + `dateFormat`, notación científica, fórmulas, sinónimos y `custom_attributes` opt-in)
-- [ ] `T12`: Implementar `internal/imports/reader` (*streaming* `f.Rows()`, `GetWorkbookProps().Date1904`, límites Zip Bomb, `.csv` y generador `error_report.xlsx`)
-- [ ] `T13`: Implementar `internal/imports/repository` (`SendBatch`/`unnest`, `import_jobs`/`rows`/`mapping_templates` y batch lookups `ANY($2)` incluyendo `batches`)
-- [ ] `T14`: Habilitar `emitSyncChange` / `WithDeferredSyncChanges` en `LocationService`, `SupplierService`, `ItemService` y `rfid/application.Service`
-- [ ] `T15`: Implementar `Preview/Mapping` y `Dry-Run Validate` en `internal/imports/application` (`localToday`, `batches`, profundidad combinada `<= 64`, `row_operation_id` UUIDv7, `error_report.xlsx`)
-- [ ] `T16`: Implementar `Commit` idempotente en `internal/imports/application` (`row_status`, `create_only`/`upsert`, `ExpectedVersion`, `WithDeferredSyncChanges`, chunks `200`, `locations` cross-chunk, `item_uoms`, `initial_stock`)
-- [ ] `T17`: Implementar `internal/imports/http`, integrar worker en `cmd/api/main.go` y cubrir casos reales E2E
+- [x] `T11`: Implementar `internal/imports/domain` puro (*magic bytes*, BOM/Windows-1252/UTF-16, `;`/`,`/`\t`, centavos exactos, fechas 1900/1904 + `dateFormat`, notación científica, fórmulas, sinónimos y `custom_attributes` opt-in)
+- [x] `T12`: Implementar `internal/imports/reader` (*streaming* `f.Rows()`, `GetWorkbookProps().Date1904`, límites Zip Bomb, `.csv` y generador `error_report.xlsx`)
+- [x] `T13`: Implementar `internal/imports/repository` (`SendBatch`/`unnest`, `import_jobs`/`rows`/`mapping_templates` y batch lookups `ANY($2)` incluyendo `batches`)
+- [x] `T14`: Habilitar `emitSyncChange` / `WithDeferredSyncChanges` en `LocationService`, `SupplierService`, `ItemService` y `rfid/application.Service`
+- [x] `T15`: Implementar `Preview/Mapping` y `Dry-Run Validate` en `internal/imports/application` (`localToday`, `batches`, profundidad combinada `<= 64`, `row_operation_id` UUIDv7, `error_report.xlsx`)
+- [x] `T16`: Implementar `Commit` idempotente en `internal/imports/application` (`row_status`, `create_only`/`upsert`, `ExpectedVersion`, `WithDeferredSyncChanges`, chunks `200`, `locations` cross-chunk, `item_uoms`, `initial_stock`)
+- [x] `T17`: Implementar `internal/imports/http`, integrar worker en `cmd/api/main.go` y cubrir casos reales E2E
 
 ### C03: Cargas masivas verificadas
-- [ ] `go vet ./...`, `go build ./cmd/api` y `go test -count=1 -v ./internal/imports/...` en verde cubriendo todos los casos reales ES/LatAm, concurrencia sin deadlock e idempotencia de reintentos
+- [x] `go vet ./...`, `go build ./cmd/api` y `go test -count=1 -v ./internal/imports/...` en verde cubriendo todos los casos reales ES/LatAm, concurrencia sin deadlock e idempotencia de reintentos
 - [ ] Revisión y aprobación del usuario
 
 ### Phase 3D: Contratos `contracts/api-v1/` y Cierre Integral
-- [ ] `T18`: Actualizar `docs/api-v1.md` e `internal/contracts/{openapi.go,schemas.go,contracts_test.go}`, ejecutar `go run ./cmd/export-contracts` + `--check` y validar toda la suite
+- [x] `T18`: Actualizar `docs/api-v1.md` e `internal/contracts/{openapi.go,schemas.go,contracts_test.go}`, ejecutar `go run ./cmd/export-contracts` + `--check` y validar toda la suite
 
 ### C04: Cierre Final de Fase 3 (`P-20261218-02`)
-- [ ] `go run ./cmd/export-contracts --check`, `go vet ./...`, `go build ./...` y `go test -count=1 -v -p 1 ./...` en verde al 100 %
-- [ ] `docs/api-v1.md`, `docs/database-schema.md` y `contracts/api-v1/` alineados sin deriva
+- [x] `go run ./cmd/export-contracts --check`, `go vet ./...`, `go build ./...` y `go test -count=1 -v -p 1 ./...` en verde al 100 %
+- [x] `docs/api-v1.md`, `docs/database-schema.md` y `contracts/api-v1/` alineados sin deriva
 - [ ] Revisión y aprobación final del usuario
 
 ## Risks and Mitigations
@@ -145,9 +145,9 @@ Phase 3D (Contratos y Cierre):
 | Zip Bomb / CVE-2026-59161 en `.xlsx` o SSRF/CVE-2026-42595 en Gotenberg | High | `excelize >= v2.11.0` + `f.Rows()` + `UnzipSizeLimit`/`UnzipXMLSizeLimit` + *magic bytes*; Gotenberg fijado `8.32+` sin JS, red bloqueada y fotos locales en multipart. |
 | Timeout HTTP en PDFs síncronos contra `HTTP_WRITE_TIMEOUT=30s` | Medium | Timeout máximo síncrono en Gotenberg de `20s` (o extensión de deadline vía `ResponseController`); reportes pesados siempre asíncronos (`202` + Garage). |
 
-## Open Questions (Decisiones requeridas antes de aprobar)
+## Decisiones Cerradas (Aprobadas)
 
-1. **`capture_method` en carga masiva inicial (`initial_stock`):** ¿mantener `capture_method = 'manual'` con `reason = "bulk_import:<jobId>:row_<n>"` (100 % compatible sin tocar `magatzem` SQLite v1) o introducir `'bulk_import'` en `ck_mag_mov_cap` (requiere migración sincronizada en `magatzem`)? *Recomendación:* usar `'manual'` + `reason` estructurado.
-2. **Límites por lote:** ¿confirmar tope de `25 MiB` por archivo, `2,000` filas para `initial_stock` y modo `all_or_nothing`, y `25,000` filas para maestros en `valid_only` (chunks de `200`)?
-3. **Ejecución asíncrona (`import`/`export`):** ¿confirmar worker acotado dentro de `cmd/api` con `FOR UPDATE SKIP LOCKED`, recuperación de jobs atascados al arranque y drenaje en apagado (`sigCtx`)?
-4. **TTL de retención en Garage:** ¿establecer ventana recomendada de `7` días para `export_report` y `30` días para `import_file` / `error_report` para el futuro worker de limpieza?
+1. **`capture_method` en carga masiva inicial (`initial_stock`):** mantener `capture_method = 'manual'` con `reason = "bulk_import:<jobId>:row_<n>"` (100 % compatible sin romper SQLite v1 del cliente `magatzem`).
+2. **Límites por lote:** `25 MiB` por archivo, `2,000` filas para `initial_stock` y modo `all_or_nothing` (rechazado desde `Validate` si excede), y `25,000` filas para maestros (`locations`, `suppliers`, `items`, `item_uoms`, `rfid_tags`) en `valid_only` por chunks deterministas de `200` filas.
+3. **Ejecución asíncrona (`exports` / `imports`):** worker acotado dentro de `cmd/api` con `FOR UPDATE SKIP LOCKED`, `context` desacoplado, recuperación de jobs atascados al arranque y drenaje limpio al cerrar `sigCtx`.
+4. **TTL de retención en Garage y servicios externos opcionales:** ventana recomendada de `7` días para `export_report` y `30` días para `import_file` / `error_report`; tanto `GARAGE_*` como `GOTENBERG_URL` son opcionales en desarrollo (`cmd/api` arranca sin ellos devolviendo `503` con `code: "INTERNAL_ERROR"` en los endpoints dependientes), y todas las pruebas de `storage`/`media`/`pdf`/`exports`/`imports` corren contra PostgreSQL (`DATABASE_URL`) y servidores HTTP mock locales en proceso (S3 y Gotenberg).

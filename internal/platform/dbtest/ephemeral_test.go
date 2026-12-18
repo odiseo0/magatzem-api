@@ -16,7 +16,7 @@ func TestOpenEphemeralDB(t *testing.T) {
 	`).Scan(&tableCount); err != nil {
 		t.Fatalf("count tables in ephemeral db: %v", err)
 	}
-	if tableCount != 24 {
-		t.Fatalf("ephemeral db table count = %d, want 24", tableCount)
+	if tableCount != 28 {
+		t.Fatalf("ephemeral db table count = %d, want 28", tableCount)
 	}
 }

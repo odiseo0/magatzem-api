@@ -656,18 +656,24 @@ func (r *PostgresRepository) ListItemRFIDTags(
 	return tags, nil
 }
 
-// CheckMediaReady verifies that mediaID exists in workspaceID with status = 'ready'.
+// CheckMediaReady verifies that mediaID exists in workspaceID with status = 'ready'
+// and (when purposes is non-empty) purpose in purposes.
 func (r *PostgresRepository) CheckMediaReady(
 	ctx context.Context,
 	q db.DBTX,
 	workspaceID, mediaID uuid.UUID,
+	purposes ...string,
 ) (bool, error) {
+	if purposes == nil {
+		purposes = []string{}
+	}
 	var ready bool
 	err := q.QueryRow(ctx, `
 		SELECT status = 'ready'
+		   AND (COALESCE(cardinality($3::text[]), 0) = 0 OR purpose = ANY($3::text[]))
 		FROM magatzem.media_assets
 		WHERE workspace_id = $1 AND id = $2
-	`, workspaceID, mediaID).Scan(&ready)
+	`, workspaceID, mediaID, purposes).Scan(&ready)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

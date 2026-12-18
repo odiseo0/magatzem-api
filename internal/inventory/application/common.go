@@ -45,9 +45,10 @@ type WorkspaceAuthorizer interface {
 	AuthorizeTx(ctx context.Context, q db.DBTX, principal authdomain.Principal, workspaceID uuid.UUID, req wsdomain.AccessRequirement) (wsdomain.WorkspaceContext, error)
 }
 
-// MediaValidator verifies inside the caller's transaction that mediaID exists and is ready in workspaceID.
+// MediaValidator verifies inside the caller's transaction that mediaID exists, is ready in workspaceID,
+// and matches one of the allowed purposes when specified.
 type MediaValidator interface {
-	EnsureReadyMediaTx(ctx context.Context, tx db.DBTX, workspaceID, mediaID uuid.UUID) error
+	EnsureReadyMediaWithPurposesTx(ctx context.Context, tx db.DBTX, workspaceID, mediaID uuid.UUID, purposes ...string) error
 }
 
 func auditActor(p authdomain.Principal, workspaceID uuid.UUID) (actorUserID, integrationTokenID *uuid.UUID, err error) {

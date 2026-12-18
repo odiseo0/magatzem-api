@@ -93,9 +93,9 @@ func (s *IncidentService) WithMediaValidator(mv MediaValidator) {
 
 func (s *IncidentService) ensureMediaReadyTx(ctx context.Context, tx db.DBTX, workspaceID, mediaID uuid.UUID) error {
 	if s.media != nil {
-		return s.media.EnsureReadyMediaTx(ctx, tx, workspaceID, mediaID)
+		return s.media.EnsureReadyMediaWithPurposesTx(ctx, tx, workspaceID, mediaID, "incident_photo", "item_photo")
 	}
-	ready, err := s.repo.CheckMediaReady(ctx, tx, workspaceID, mediaID)
+	ready, err := s.repo.CheckMediaReady(ctx, tx, workspaceID, mediaID, "incident_photo", "item_photo")
 	if err != nil {
 		return fmt.Errorf("check incident photo media: %w", err)
 	}
@@ -380,7 +380,7 @@ func (s *IncidentService) ResolveTx(
 		return domain.Incident{}, 0, fmt.Errorf("resolve incident: %w", err)
 	}
 
-	seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "incident", resolved.ID, "upsert", resolved, now)
+	seq, err := emitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "incident", resolved.ID, "upsert", resolved, now)
 	if err != nil {
 		return domain.Incident{}, 0, fmt.Errorf("append incident sync change: %w", err)
 	}

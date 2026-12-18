@@ -124,4 +124,59 @@ func TestMediaRepositoryLifecycleAndWorkspaceIsolation(t *testing.T) {
 	if err != nil || readyCross {
 		t.Fatalf("expected cross-workspace IsReady=false, got (%v, %v)", readyCross, err)
 	}
+
+	// IsReadyWithPurposes enforces exact purpose matching.
+	matchPhoto, err := repo.IsReadyWithPurposes(ctx, pool, ws1, mediaID, []domain.Purpose{domain.PurposeItemPhoto})
+	if err != nil || !matchPhoto {
+		t.Fatalf("expected IsReadyWithPurposes(item_photo)=true, got (%v, %v)", matchPhoto, err)
+	}
+	matchImport, err := repo.IsReadyWithPurposes(ctx, pool, ws1, mediaID, []domain.Purpose{domain.PurposeImportFile})
+	if err != nil || matchImport {
+		t.Fatalf("expected IsReadyWithPurposes(import_file)=false, got (%v, %v)", matchImport, err)
+	}
+
+	// InsertReady + MarkDeleted for server-generated export_report.
+	expID := mustV7(t)
+	expKey, err := domain.BuildObjectKey(ws1, expID, domain.PurposeExportReport, "application/pdf", now)
+	if err != nil {
+		t.Fatalf("BuildObjectKey export_report: %v", err)
+	}
+	var expAsset domain.Asset
+	err = db.WithTx(ctx, pool, func(ctx context.Context, tx db.DBTX) error {
+		var err error
+		expAsset, err = repo.InsertReady(ctx, tx, domain.Asset{
+			ID:              expID,
+			WorkspaceID:     ws1,
+			Bucket:          "magatzem-media",
+			ObjectKey:       expKey,
+			Purpose:         domain.PurposeExportReport,
+			MimeType:        "application/pdf",
+			ByteSize:        4096,
+			Status:          domain.StatusReady,
+			CreatedByUserID: userID,
+			CreatedAt:       now,
+		})
+		return err
+	})
+	if err != nil || expAsset.Status != domain.StatusReady || expAsset.ConfirmedAt == nil {
+		t.Fatalf("InsertReady failed: asset=%+v err=%v", expAsset, err)
+	}
+
+	err = db.WithTx(ctx, pool, func(ctx context.Context, tx db.DBTX) error {
+		deleted, err := repo.MarkDeleted(ctx, tx, ws1, expID, now.Add(2*time.Minute))
+		if err != nil {
+			return err
+		}
+		if deleted.Status != domain.StatusDeleted {
+			t.Fatalf("expected status=deleted, got %q", deleted.Status)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("MarkDeleted: %v", err)
+	}
+	readyAfterDel, err := repo.IsReadyWithPurposes(ctx, pool, ws1, expID, []domain.Purpose{domain.PurposeExportReport})
+	if err != nil || readyAfterDel {
+		t.Fatalf("expected deleted asset ready=false, got (%v, %v)", readyAfterDel, err)
+	}
 }

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Acta de Conteo Cíclico</title>
+<style>
+  @page { size: A4; margin: 18mm 12mm 18mm 12mm; }
+  body { font-family: 'DejaVu Sans', 'Liberation Sans', Arial, sans-serif; font-size: 9.5px; color: #0f172a; margin: 0; }
+  .num { font-variant-numeric: tabular-nums; text-align: right; }
+  .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+  .card { background: #f8fafc; border: 1px solid #e2e8f0; padding: 8px; border-radius: 4px; }
+  .label { font-size: 8px; text-transform: uppercase; color: #64748b; }
+  .val { font-size: 11px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  table { width: 100%; border-collapse: collapse; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  th { background: #1e293b; color: #ffffff; text-align: left; padding: 5px 6px; font-size: 8.5px; }
+  th.num { text-align: right; }
+  td { border-bottom: 1px solid #e2e8f0; padding: 5px 6px; font-size: 9px; }
+</style>
+</head>
+<body>
+  <h1 style="margin:0 0 8px 0; font-size:15px;">Acta de Conteo Cíclico ({{.Status}})</h1>
+  <div class="summary">
+    <div class="card"><div class="label">Conteo ID</div><div class="val" style="font-size:9px;">{{.CycleCountID}}</div></div>
+    <div class="card"><div class="label">Ámbito ABC</div><div class="val">{{.ABCScope}}</div></div>
+    <div class="card"><div class="label">Ubicación</div><div class="val">{{.LocationName}}</div></div>
+    <div class="card"><div class="label">Completado</div><div class="val">{{.CompletedAt}}</div></div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>SKU</th>
+        <th>Artículo</th>
+        <th>Ubicación</th>
+        <th class="num">Sistema</th>
+        <th class="num">Contado</th>
+        <th class="num">Diferencia</th>
+        <th>Resolución</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Lines}}
+      <tr>
+        <td>{{.SKU}}</td>
+        <td>{{.ItemName}}</td>
+        <td>{{.LocationCode}}</td>
+        <td class="num">{{.SystemQty}}</td>
+        <td class="num">{{.CountedQty}}</td>
+        <td class="num">{{.Delta}}</td>
+        <td>{{.Resolution}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</body>
+</html>

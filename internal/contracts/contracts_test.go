@@ -15,6 +15,10 @@ import (
 	analyticsdomain "github.com/odiseo0/magatzem-api/internal/analytics/domain"
 	analyticshttp "github.com/odiseo0/magatzem-api/internal/analytics/http"
 	authhttp "github.com/odiseo0/magatzem-api/internal/auth/http"
+	exportsdomain "github.com/odiseo0/magatzem-api/internal/exports/domain"
+	exportshttp "github.com/odiseo0/magatzem-api/internal/exports/http"
+	importsdomain "github.com/odiseo0/magatzem-api/internal/imports/domain"
+	importshttp "github.com/odiseo0/magatzem-api/internal/imports/http"
 	invdomain "github.com/odiseo0/magatzem-api/internal/inventory/domain"
 	invhttp "github.com/odiseo0/magatzem-api/internal/inventory/http"
 	mediadomain "github.com/odiseo0/magatzem-api/internal/media/domain"
@@ -179,14 +183,14 @@ func TestSchemasEnumsRefsAndOpenAPIIntegrity(t *testing.T) {
 	assertAllRefsResolve(t, openAPIDoc, "#/components/parameters/", oaParams)
 	assertAllRefsResolve(t, openAPIDoc, "#/components/responses/", oaResponses)
 
-	// Count operations in OpenAPI to ensure all 54 Phase 1 + Phase 2 routes/methods are exported.
+	// Count operations in OpenAPI to ensure all 70 Phase 1 + Phase 2 + Phase 3 routes/methods are exported.
 	paths := openAPIDoc["paths"].(map[string]any)
 	opCount := 0
 	for _, p := range paths {
 		opCount += len(p.(map[string]any))
 	}
-	if opCount != 54 {
-		t.Fatalf("OpenAPI operation count=%d, want 54", opCount)
+	if opCount != 70 {
+		t.Fatalf("OpenAPI operation count=%d, want 70", opCount)
 	}
 
 	// Verify money & UUIDv7 regexes match live Go domain rules.
@@ -244,7 +248,8 @@ func TestSchemasEnumsRefsAndOpenAPIIntegrity(t *testing.T) {
 	checkEnum("CaptureMethod", func(s string) bool { return invdomain.CaptureMethod(s).Valid() }, 6)
 	checkEnum("BatchStatus", func(s string) bool { return invdomain.BatchStatus(s).Valid() }, 3)
 	checkEnum("ExpiryBand", func(s string) bool { return invdomain.ExpiryBand(s).Valid() }, 5)
-	checkEnum("MediaPurpose", func(s string) bool { return mediadomain.Purpose(s).Valid() }, 3)
+	checkEnum("ClientUploadMediaPurpose", func(s string) bool { return mediadomain.Purpose(s).ClientUploadValid() }, 4)
+	checkEnum("MediaPurpose", func(s string) bool { return mediadomain.Purpose(s).Valid() }, 5)
 	checkEnum("MediaStatus", func(s string) bool { return mediadomain.Status(s).Valid() }, 3)
 	checkEnum("StarterTemplateProfile", func(s string) bool { return invdomain.TemplateProfile(s).Valid() }, 5)
 	checkEnum("IncidentType", func(s string) bool { return invdomain.IncidentType(s).Valid() }, 6)
@@ -255,6 +260,19 @@ func TestSchemasEnumsRefsAndOpenAPIIntegrity(t *testing.T) {
 	checkEnum("ScanDirection", func(s string) bool { return rfiddomain.ScanDirection(s).Valid() }, 4)
 	checkEnum("ABCClass", func(s string) bool { return analyticsdomain.ABCClass(s).Valid() }, 3)
 	checkEnum("SyncConflictResolution", func(s string) bool { return syncdomain.ResolutionKind(s).Valid() }, 2)
+	checkEnum("ExportReportKind", func(s string) bool { return exportsdomain.ReportKind(s).Valid() }, 6)
+	checkEnum("ExportFormat", func(s string) bool { return exportsdomain.ExportFormat(s).Valid() }, 3)
+	checkEnum("ExportJobStatus", func(s string) bool { return exportsdomain.JobStatus(s).Valid() }, 4)
+	checkEnum("CSVDelimiter", func(s string) bool { return exportsdomain.CSVDelimiter(s).Valid() }, 2)
+	checkEnum("LabelPreset", func(s string) bool { return exportsdomain.LabelPreset(s).Valid() }, 4)
+	checkEnum("ImportEntityKind", func(s string) bool { return importsdomain.EntityKind(s).Valid() }, 6)
+	checkEnum("ImportFileFormat", func(s string) bool { return importsdomain.FileFormat(s).Valid() }, 2)
+	checkEnum("ImportMode", func(s string) bool { return importsdomain.ImportMode(s).Valid() }, 2)
+	checkEnum("ImportCommitPolicy", func(s string) bool { return importsdomain.CommitPolicy(s).Valid() }, 2)
+	checkEnum("ImportDateFormat", func(s string) bool { return importsdomain.DateFormat(s).Valid() }, 3)
+	checkEnum("ImportDecimalFormat", func(s string) bool { return importsdomain.DecimalFormat(s).Valid() }, 2)
+	checkEnum("ImportJobStatus", func(s string) bool { return importsdomain.JobStatus(s).Valid() }, 7)
+	checkEnum("ImportRowStatus", func(s string) bool { return importsdomain.RowStatus(s).Valid() }, 5)
 
 	// Verify PATCH non-nullable fields do not declare null and minProperties is enforced.
 	assertNonNullableProps := func(schemaName string, wantMinProps int, nonNullable []string, nullableFields []string) {
@@ -327,6 +345,8 @@ func TestOpenAPIRoutesMatchLiveServeMux(t *testing.T) {
 	invhttp.NewRestockHandler(nil, nil, nil, nil).RegisterRoutes(mux)
 	rfidhttp.NewHandler(nil, nil, nil, nil, nil).RegisterRoutes(mux)
 	analyticshttp.NewHandler(nil, nil, nil, nil).RegisterRoutes(mux)
+	exportshttp.NewHandler(nil, nil, nil, nil).RegisterRoutes(mux)
+	importshttp.NewHandler(nil, nil, nil, nil).RegisterRoutes(mux)
 	synchttp.NewHandler(nil, nil, nil, nil, nil).RegisterRoutes(mux)
 
 	openAPIDoc := BuildOpenAPIDocument()

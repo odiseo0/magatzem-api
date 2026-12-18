@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Orden de Reposición</title>
+<style>
+  @page { size: A4; margin: 18mm 12mm 18mm 12mm; }
+  body { font-family: 'DejaVu Sans', 'Liberation Sans', Arial, sans-serif; font-size: 10px; color: #0f172a; margin: 0; }
+  .num { font-variant-numeric: tabular-nums; text-align: right; }
+  .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 10px; }
+  .label { font-size: 8px; text-transform: uppercase; color: #64748b; letter-spacing: 0.04em; }
+  .val { font-size: 11px; font-weight: 600; margin-top: 2px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  th { background: #1e293b; color: #ffffff; text-align: left; padding: 6px 8px; font-size: 9px; }
+  th.num { text-align: right; }
+  td { border-bottom: 1px solid #e2e8f0; padding: 6px 8px; font-size: 9.5px; vertical-align: top; }
+  .badge { display: inline-block; padding: 2px 6px; border-radius: 3px; background: #e2e8f0; font-size: 9px; font-weight: 600; }
+  .total-box { margin-top: 12px; display: flex; justify-content: flex-end; }
+  .total-inner { border: 1px solid #cbd5e1; background: #f8fafc; padding: 8px 14px; border-radius: 4px; }
+  .notes { margin-top: 12px; padding: 8px 10px; border-left: 3px solid #334155; background: #f8fafc; }
+</style>
+</head>
+<body>
+  <h1 style="margin:0 0 8px 0; font-size:16px;">Orden de Reposición <span class="badge">{{.Status}}</span></h1>
+  <div class="meta-grid">
+    <div>
+      <div class="label">Orden ID</div>
+      <div class="val num" style="text-align:left;">{{.OrderID}}</div>
+      <div class="label" style="margin-top:6px;">Proveedor</div>
+      <div class="val">{{.SupplierName}}</div>
+      {{if .SupplierPhone}}<div style="font-size:9px; color:#475569;">Tel: {{.SupplierPhone}}</div>{{end}}
+      {{if .SupplierEmail}}<div style="font-size:9px; color:#475569;">Email: {{.SupplierEmail}}</div>{{end}}
+    </div>
+    <div>
+      <div class="label">Fecha emisión</div>
+      <div class="val num" style="text-align:left;">{{.OrderedAt}}</div>
+      <div class="label" style="margin-top:6px;">Recepción a ciegas</div>
+      <div class="val">{{if .BlindReceiving}}Sí{{else}}No{{end}}</div>
+    </div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>SKU / Código</th>
+        <th>Artículo</th>
+        <th>Destino</th>
+        <th class="num">Solicitado</th>
+        <th class="num">Recibido</th>
+        <th class="num">Coste Unit.</th>
+        <th class="num">Subtotal</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Items}}
+      <tr>
+        <td class="num" style="text-align:left;">{{.SKU}}</td>
+        <td>{{.ItemName}}</td>
+        <td>{{.LocationName}}</td>
+        <td class="num">{{.RequestedQty}}</td>
+        <td class="num">{{.ReceivedQty}}</td>
+        <td class="num">{{.UnitCost}}</td>
+        <td class="num">{{.LineTotal}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{if .TotalAmount}}
+  <div class="total-box">
+    <div class="total-inner">
+      <span class="label">Importe estimado total ({{.Currency}})</span>
+      <div class="val num" style="font-size:14px;">{{.TotalAmount}}</div>
+    </div>
+  </div>
+  {{end}}
+  {{if .Notes}}
+  <div class="notes">
+    <div class="label">Notas</div>
+    <div>{{.Notes}}</div>
+  </div>
+  {{end}}
+</body>
+</html>

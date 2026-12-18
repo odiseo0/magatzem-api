@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	auditrepo "github.com/odiseo0/magatzem-api/internal/audit/repository"
 	authdomain "github.com/odiseo0/magatzem-api/internal/auth/domain"
+	invapp "github.com/odiseo0/magatzem-api/internal/inventory/application"
 	"github.com/odiseo0/magatzem-api/internal/platform/db"
 	"github.com/odiseo0/magatzem-api/internal/rfid/domain"
 	"github.com/odiseo0/magatzem-api/internal/rfid/repository"
@@ -213,7 +214,7 @@ func (s *Service) CreateTx(
 		return domain.RFIDTag{}, 0, err
 	}
 
-	seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "rfid_tag", saved.ID, "upsert", saved, now)
+	seq, err := invapp.EmitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "rfid_tag", saved.ID, "upsert", saved, now)
 	if err != nil {
 		return domain.RFIDTag{}, 0, fmt.Errorf("append rfid_tag sync change: %w", err)
 	}
@@ -449,7 +450,7 @@ func (s *Service) UpdateTx(
 		return domain.RFIDTag{}, 0, err
 	}
 
-	seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "rfid_tag", updated.ID, "upsert", updated, now)
+	seq, err := invapp.EmitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "rfid_tag", updated.ID, "upsert", updated, now)
 	if err != nil {
 		return domain.RFIDTag{}, 0, fmt.Errorf("append rfid_tag sync change: %w", err)
 	}

@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Inventario y Lotes FEFO</title>
+<style>
+  @page { size: A4 landscape; margin: 18mm 10mm 18mm 10mm; }
+  body { font-family: 'DejaVu Sans', 'Liberation Sans', Arial, sans-serif; font-size: 9px; color: #0f172a; margin: 0; }
+  .num { font-variant-numeric: tabular-nums; text-align: right; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  th { background: #1e293b; color: #ffffff; text-align: left; padding: 5px 6px; font-size: 8.5px; }
+  th.num { text-align: right; }
+  td { border-bottom: 1px solid #e2e8f0; padding: 4px 6px; font-size: 8.5px; }
+</style>
+</head>
+<body>
+  <h1 style="margin:0 0 4px 0; font-size:14px;">Inventario Actual y Lotes FEFO</h1>
+  <div style="color:#475569; margin-bottom:8px; font-variant-numeric:tabular-nums;">Filas: {{len .Rows}}</div>
+  <table>
+    <thead>
+      <tr>
+        <th>SKU</th>
+        <th>Artículo</th>
+        <th>Tipo</th>
+        <th>Categoría</th>
+        <th>Ubicación</th>
+        <th class="num">Existencia</th>
+        <th>Lote</th>
+        <th>Caducidad</th>
+        <th>Estado Lote</th>
+        <th class="num">Coste Unit.</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Rows}}
+      <tr>
+        <td>{{.SKU}}</td>
+        <td>{{.ItemName}}</td>
+        <td>{{.ItemKind}}</td>
+        <td>{{.Category}}</td>
+        <td>{{.LocationCode}}</td>
+        <td class="num">{{.Qty}}</td>
+        <td>{{.BatchCode}}</td>
+        <td style="font-variant-numeric:tabular-nums;">{{.ExpiresAt}}</td>
+        <td>{{.BatchStatus}}</td>
+        <td class="num">{{.UnitCost}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</body>
+</html>

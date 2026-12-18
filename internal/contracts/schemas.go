@@ -2,6 +2,8 @@ package contracts
 
 import (
 	analyticsdomain "github.com/odiseo0/magatzem-api/internal/analytics/domain"
+	exportsdomain "github.com/odiseo0/magatzem-api/internal/exports/domain"
+	importsdomain "github.com/odiseo0/magatzem-api/internal/imports/domain"
 	invdomain "github.com/odiseo0/magatzem-api/internal/inventory/domain"
 	mediadomain "github.com/odiseo0/magatzem-api/internal/media/domain"
 	"github.com/odiseo0/magatzem-api/internal/platform/httputil"
@@ -750,11 +752,19 @@ func BuildSchemasDefs() map[string]any {
 		"results": arrOf(refDef("SyncOperationReceipt")),
 	}, "results")
 
-	// Phase 2 Enums
+	// Phase 2 & 3 Media Enums
+	defs["ClientUploadMediaPurpose"] = strEnum(
+		string(mediadomain.PurposeItemPhoto),
+		string(mediadomain.PurposeIncidentPhoto),
+		string(mediadomain.PurposeDocument),
+		string(mediadomain.PurposeImportFile),
+	)
 	defs["MediaPurpose"] = strEnum(
 		string(mediadomain.PurposeItemPhoto),
 		string(mediadomain.PurposeIncidentPhoto),
 		string(mediadomain.PurposeDocument),
+		string(mediadomain.PurposeImportFile),
+		string(mediadomain.PurposeExportReport),
 	)
 	defs["MediaStatus"] = strEnum(string(mediadomain.StatusPendingUpload), string(mediadomain.StatusReady), string(mediadomain.StatusDeleted))
 	defs["StarterTemplateProfile"] = strEnum(
@@ -805,7 +815,7 @@ func BuildSchemasDefs() map[string]any {
 	// Media
 	defs["PresignUploadRequest"] = objSchema(map[string]any{
 		"mediaId":  nullable(refDef("UUIDv7")),
-		"purpose":  refDef("MediaPurpose"),
+		"purpose":  refDef("ClientUploadMediaPurpose"),
 		"mimeType": strProp(1, 128),
 		"byteSize": intProp(1, 26214400),
 		"sha256":   nullable(map[string]any{"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-fA-F]{64}$"}),
@@ -1296,6 +1306,206 @@ func BuildSchemasDefs() map[string]any {
 		"replacementOperationId": refDef("UUIDv7"),
 		"pendingReviewCount":     intProp(0, invdomain.MaxInt32Qty),
 	}, "operationId", "action", "status", "resolution", "resolvedByUserId", "resolvedAt", "pendingReviewCount")
+
+	// Phase 3 Exports & Imports Enums
+	defs["ExportReportKind"] = strEnum(
+		string(exportsdomain.ReportInventoryStock),
+		string(exportsdomain.ReportKardexMovements),
+		string(exportsdomain.ReportCatalogVisual),
+		string(exportsdomain.ReportABCClassification),
+		string(exportsdomain.ReportReplenishment),
+		string(exportsdomain.ReportWeeklyKPIs),
+	)
+	defs["ExportFormat"] = strEnum(
+		string(exportsdomain.FormatXLSX),
+		string(exportsdomain.FormatCSV),
+		string(exportsdomain.FormatPDF),
+	)
+	defs["ExportJobStatus"] = strEnum(
+		string(exportsdomain.JobStatusQueued),
+		string(exportsdomain.JobStatusRunning),
+		string(exportsdomain.JobStatusCompleted),
+		string(exportsdomain.JobStatusFailed),
+	)
+	defs["CSVDelimiter"] = strEnum(
+		string(exportsdomain.DelimiterComma),
+		string(exportsdomain.DelimiterSemicolon),
+	)
+	defs["LabelPreset"] = strEnum(
+		string(exportsdomain.LabelPresetA4Grid),
+		string(exportsdomain.LabelPresetLetterGrid),
+		string(exportsdomain.LabelPresetThermal50x30),
+		string(exportsdomain.LabelPresetThermal100x50),
+	)
+	defs["ImportEntityKind"] = strEnum(
+		string(importsdomain.EntityLocations),
+		string(importsdomain.EntitySuppliers),
+		string(importsdomain.EntityItems),
+		string(importsdomain.EntityItemUOMs),
+		string(importsdomain.EntityRFIDTags),
+		string(importsdomain.EntityInitialStock),
+	)
+	defs["ImportFileFormat"] = strEnum(
+		string(importsdomain.FormatXLSX),
+		string(importsdomain.FormatCSV),
+	)
+	defs["ImportMode"] = strEnum(
+		string(importsdomain.ImportModeCreateOnly),
+		string(importsdomain.ImportModeUpsert),
+	)
+	defs["ImportCommitPolicy"] = strEnum(
+		string(importsdomain.PolicyAllOrNothing),
+		string(importsdomain.PolicyValidOnly),
+	)
+	defs["ImportDateFormat"] = strEnum(
+		string(importsdomain.DateFormatISO),
+		string(importsdomain.DateFormatDMY),
+		string(importsdomain.DateFormatMDY),
+	)
+	defs["ImportDecimalFormat"] = strEnum(
+		string(importsdomain.DecimalDot),
+		string(importsdomain.DecimalComma),
+	)
+	defs["ImportJobStatus"] = strEnum(
+		string(importsdomain.JobStatusUploaded),
+		string(importsdomain.JobStatusPreviewed),
+		string(importsdomain.JobStatusValidated),
+		string(importsdomain.JobStatusCommitting),
+		string(importsdomain.JobStatusCompleted),
+		string(importsdomain.JobStatusCompletedWithErrors),
+		string(importsdomain.JobStatusFailed),
+	)
+	defs["ImportRowStatus"] = strEnum(
+		string(importsdomain.RowStatusPending),
+		string(importsdomain.RowStatusValid),
+		string(importsdomain.RowStatusError),
+		string(importsdomain.RowStatusCommitted),
+		string(importsdomain.RowStatusSkipped),
+	)
+
+	// Exports DTOs
+	defs["RenderLabelsPDFRequest"] = objSchema(map[string]any{
+		"preset":      refDef("LabelPreset"),
+		"itemIds":     arrOf(refDef("UUIDv7")),
+		"locationIds": arrOf(refDef("UUIDv7")),
+	})
+	defs["CreateExportRequest"] = objSchema(map[string]any{
+		"reportKind": refDef("ExportReportKind"),
+		"format":     refDef("ExportFormat"),
+		"delimiter":  nullable(refDef("CSVDelimiter")),
+		"windowDays": nullable(map[string]any{"type": "integer", "enum": []int{90, 180}}),
+		"from":       nullable(refDef("RFC3339UTC")),
+		"to":         nullable(refDef("RFC3339UTC")),
+	}, "reportKind", "format")
+	defs["ExportJob"] = objSchema(map[string]any{
+		"id":              refDef("UUIDv7"),
+		"workspaceId":     refDef("UUIDv7"),
+		"reportKind":      refDef("ExportReportKind"),
+		"format":          refDef("ExportFormat"),
+		"params":          map[string]any{"type": "object", "additionalProperties": true},
+		"status":          refDef("ExportJobStatus"),
+		"resultMediaId":   nullable(refDef("UUIDv7")),
+		"rowCount":        intProp(0, invdomain.MaxInt32Qty),
+		"errorMessage":    nullable(strProp(1, 1000)),
+		"createdByUserId": refDef("UUIDv7"),
+		"startedAt":       nullable(refDef("RFC3339UTC")),
+		"finishedAt":      nullable(refDef("RFC3339UTC")),
+		"expiresAt":       nullable(refDef("RFC3339UTC")),
+		"createdAt":       refDef("RFC3339UTC"),
+		"updatedAt":       refDef("RFC3339UTC"),
+	}, "id", "workspaceId", "reportKind", "format", "params", "status", "rowCount", "createdByUserId", "createdAt", "updatedAt")
+
+	// Imports & Mapping Templates DTOs
+	defs["CreateImportJobRequest"] = objSchema(map[string]any{
+		"entityKind":        refDef("ImportEntityKind"),
+		"sourceMediaId":     refDef("UUIDv7"),
+		"fileFormat":        refDef("ImportFileFormat"),
+		"sheetName":         nullable(strProp(1, 128)),
+		"headerRow":         intProp(0, 20),
+		"delimiter":         nullable(strEnum(",", ";", "\t")),
+		"mappingTemplateId": nullable(refDef("UUIDv7")),
+		"mapping":           map[string]any{"type": "object", "additionalProperties": strProp(1, 128)},
+	}, "entityKind", "sourceMediaId", "fileFormat")
+	defs["ValidateImportJobRequest"] = objSchema(map[string]any{
+		"sheetName":     nullable(strProp(1, 128)),
+		"headerRow":     nullable(intProp(1, 20)),
+		"delimiter":     nullable(strEnum(",", ";", "\t")),
+		"importMode":    nullable(refDef("ImportMode")),
+		"commitPolicy":  nullable(refDef("ImportCommitPolicy")),
+		"dateFormat":    nullable(refDef("ImportDateFormat")),
+		"decimalFormat": nullable(refDef("ImportDecimalFormat")),
+		"mapping":       map[string]any{"type": "object", "additionalProperties": strProp(1, 128)},
+	})
+	defs["ImportJob"] = objSchema(map[string]any{
+		"id":                 refDef("UUIDv7"),
+		"workspaceId":        refDef("UUIDv7"),
+		"entityKind":         refDef("ImportEntityKind"),
+		"sourceMediaId":      refDef("UUIDv7"),
+		"errorReportMediaId": nullable(refDef("UUIDv7")),
+		"fileFormat":         refDef("ImportFileFormat"),
+		"sheetName":          nullable(strProp(1, 128)),
+		"headerRow":          intProp(1, 20),
+		"encodingUsed":       strProp(1, 32),
+		"delimiterUsed":      nullable(strEnum(",", ";", "\t")),
+		"importMode":         refDef("ImportMode"),
+		"commitPolicy":       refDef("ImportCommitPolicy"),
+		"dateFormat":         refDef("ImportDateFormat"),
+		"decimalFormat":      refDef("ImportDecimalFormat"),
+		"mapping":            map[string]any{"type": "object", "additionalProperties": strProp(1, 128)},
+		"preview":            map[string]any{"type": "object", "additionalProperties": true},
+		"warnings":           arrOf(strProp(0, 500)),
+		"status":             refDef("ImportJobStatus"),
+		"totalRows":          intProp(0, importsdomain.MaxRowsValidOnly),
+		"validRows":          intProp(0, importsdomain.MaxRowsValidOnly),
+		"errorRows":          intProp(0, importsdomain.MaxRowsValidOnly),
+		"committedRows":      intProp(0, importsdomain.MaxRowsValidOnly),
+		"skippedRows":        intProp(0, importsdomain.MaxRowsValidOnly),
+		"errorSummary":       nullable(strProp(1, 1000)),
+		"createdByUserId":    refDef("UUIDv7"),
+		"startedAt":          nullable(refDef("RFC3339UTC")),
+		"finishedAt":         nullable(refDef("RFC3339UTC")),
+		"createdAt":          refDef("RFC3339UTC"),
+		"updatedAt":          refDef("RFC3339UTC"),
+	}, "id", "workspaceId", "entityKind", "sourceMediaId", "fileFormat", "headerRow", "encodingUsed", "importMode", "commitPolicy", "dateFormat", "decimalFormat", "mapping", "preview", "warnings", "status", "totalRows", "validRows", "errorRows", "committedRows", "skippedRows", "createdByUserId", "createdAt", "updatedAt")
+	defs["ImportJobRow"] = objSchema(map[string]any{
+		"id":                refDef("UUIDv7"),
+		"workspaceId":       refDef("UUIDv7"),
+		"importJobId":       refDef("UUIDv7"),
+		"rowNumber":         intProp(1, importsdomain.MaxRowsValidOnly),
+		"rowOperationId":    refDef("UUIDv7"),
+		"rowStatus":         refDef("ImportRowStatus"),
+		"naturalKey":        nullable(strProp(1, 255)),
+		"raw":               map[string]any{"type": "object", "additionalProperties": true},
+		"normalized":        map[string]any{"type": "object", "additionalProperties": true},
+		"errors":            arrOf(strProp(1, 500)),
+		"committedEntityId": nullable(refDef("UUIDv7")),
+		"createdAt":         refDef("RFC3339UTC"),
+		"updatedAt":         refDef("RFC3339UTC"),
+	}, "id", "workspaceId", "importJobId", "rowNumber", "rowOperationId", "rowStatus", "raw", "errors", "createdAt", "updatedAt")
+	defs["ImportJobDetail"] = objSchema(map[string]any{
+		"job":       refDef("ImportJob"),
+		"errorRows": arrOf(refDef("ImportJobRow")),
+	}, "job")
+	defs["ImportMappingTemplate"] = objSchema(map[string]any{
+		"id":              refDef("UUIDv7"),
+		"workspaceId":     refDef("UUIDv7"),
+		"entityKind":      refDef("ImportEntityKind"),
+		"name":            strProp(1, 120),
+		"mapping":         map[string]any{"type": "object", "additionalProperties": strProp(1, 128)},
+		"options":         map[string]any{"type": "object", "additionalProperties": true},
+		"createdByUserId": refDef("UUIDv7"),
+		"createdAt":       refDef("RFC3339UTC"),
+		"updatedAt":       refDef("RFC3339UTC"),
+	}, "id", "workspaceId", "entityKind", "name", "mapping", "options", "createdByUserId", "createdAt", "updatedAt")
+	defs["CreateMappingTemplateRequest"] = objSchema(map[string]any{
+		"entityKind": refDef("ImportEntityKind"),
+		"name":       strProp(1, 120),
+		"mapping":    map[string]any{"type": "object", "additionalProperties": strProp(1, 128)},
+		"options":    map[string]any{"type": "object", "additionalProperties": true},
+	}, "entityKind", "name", "mapping")
+	defs["MappingTemplateListResponse"] = objSchema(map[string]any{
+		"items": arrOf(refDef("ImportMappingTemplate")),
+	}, "items")
 
 	return defs
 }

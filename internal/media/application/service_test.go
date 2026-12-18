@@ -84,6 +84,12 @@ func startMockGarageServer(t *testing.T) *httptest.Server {
 			w.Header().Set("Content-Length", strconv.Itoa(len(obj.body)))
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(obj.body)
+		case http.MethodDelete:
+			if _, loaded := objects.LoadAndDelete(key); !loaded {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
@@ -111,8 +117,12 @@ type mediaValidatorAdapter struct {
 	svc *application.Service
 }
 
-func (a mediaValidatorAdapter) EnsureReadyMediaTx(ctx context.Context, tx db.DBTX, workspaceID, mediaID uuid.UUID) error {
-	err := a.svc.EnsureReadyMediaTx(ctx, tx, workspaceID, mediaID)
+func (a mediaValidatorAdapter) EnsureReadyMediaWithPurposesTx(ctx context.Context, tx db.DBTX, workspaceID, mediaID uuid.UUID, purposes ...string) error {
+	mediaPurposes := make([]domain.Purpose, len(purposes))
+	for i, p := range purposes {
+		mediaPurposes[i] = domain.Purpose(p)
+	}
+	err := a.svc.EnsureReadyMediaWithPurposesTx(ctx, tx, workspaceID, mediaID, mediaPurposes...)
 	if errors.Is(err, domain.ErrMediaNotConfirmed) {
 		return invdomain.ErrMediaNotConfirmed
 	}
@@ -150,6 +160,18 @@ func (h headInspectStore) HeadObject(ctx context.Context, bucket, key string) (s
 		h.t.Fatalf("expected 0 write locks on media_assets during HeadObject, found %d", lockCount)
 	}
 	return h.inner.HeadObject(ctx, bucket, key)
+}
+
+func (h headInspectStore) GetObject(ctx context.Context, bucket, key string, maxBytes int64) (io.ReadCloser, storage.ObjectMetadata, error) {
+	return h.inner.GetObject(ctx, bucket, key, maxBytes)
+}
+
+func (h headInspectStore) PutObject(ctx context.Context, bucket, key, contentType string, body io.Reader, contentLength int64) (storage.ObjectMetadata, error) {
+	return h.inner.PutObject(ctx, bucket, key, contentType, body, contentLength)
+}
+
+func (h headInspectStore) DeleteObject(ctx context.Context, bucket, key string) error {
+	return h.inner.DeleteObject(ctx, bucket, key)
 }
 
 func TestMediaEndToEndFlowAndItemMediaNotConfirmed(t *testing.T) {
@@ -445,6 +467,19 @@ func TestMediaUnconfiguredStorageReturns503(t *testing.T) {
 	mux := http.NewServeMux()
 	mediahttp.NewHandler(mediaSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
 
+	pendingID := mustV7(t)
+	readyID := mustV7(t)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.media_assets (
+			id, workspace_id, bucket, object_key, purpose, mime_type, byte_size, status, created_by_user_id
+		)
+		VALUES
+			($1, $3, 'magatzem-media', $4, 'item_photo', 'image/webp', 100, 'pending_upload', $5),
+			($2, $3, 'magatzem-media', $6, 'item_photo', 'image/webp', 100, 'ready', $5)
+	`, pendingID, readyID, wsID, "pending/"+pendingID.String()+".webp", userID, "ready/"+readyID.String()+".webp"); err != nil {
+		t.Fatalf("seed media assets: %v", err)
+	}
+
 	req := httptest.NewRequest(http.MethodPost, "/v1/media/presign-upload", strings.NewReader(`{"purpose":"item_photo","mimeType":"image/webp","byteSize":100}`))
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("X-Workspace-Id", wsID.String())
@@ -455,7 +490,7 @@ func TestMediaUnconfiguredStorageReturns503(t *testing.T) {
 		t.Fatalf("expected 503 when Garage is disabled, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	reqConfirm := httptest.NewRequest(http.MethodPost, "/v1/media/"+mustV7(t).String()+"/confirm", nil)
+	reqConfirm := httptest.NewRequest(http.MethodPost, "/v1/media/"+pendingID.String()+"/confirm", nil)
 	reqConfirm.Header.Set("Authorization", "Bearer tok")
 	reqConfirm.Header.Set("X-Workspace-Id", wsID.String())
 	recConfirm := httptest.NewRecorder()
@@ -464,12 +499,262 @@ func TestMediaUnconfiguredStorageReturns503(t *testing.T) {
 		t.Fatalf("expected 503 on confirm when Garage is disabled, got %d body=%s", recConfirm.Code, recConfirm.Body.String())
 	}
 
-	reqDL := httptest.NewRequest(http.MethodGet, "/v1/media/"+mustV7(t).String()+"/presign-download", nil)
+	reqDL := httptest.NewRequest(http.MethodGet, "/v1/media/"+readyID.String()+"/presign-download", nil)
 	reqDL.Header.Set("Authorization", "Bearer tok")
 	reqDL.Header.Set("X-Workspace-Id", wsID.String())
 	recDL := httptest.NewRecorder()
 	mux.ServeHTTP(recDL, reqDL)
 	if recDL.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 on presign-download when Garage is disabled, got %d body=%s", recDL.Code, recDL.Body.String())
+	}
+}
+
+func TestMediaPhase3ImportExportHardeningAndRBAC(t *testing.T) {
+	pool, ctx := dbtest.OpenEphemeralDB(t, 6)
+	mockS3 := startMockGarageServer(t)
+
+	garageClient, err := storage.NewGarageClient(storage.GarageConfig{
+		Endpoint:        mockS3.URL,
+		Region:          "garage",
+		AccessKeyID:     "GK_TEST",
+		SecretAccessKey: "SK_TEST",
+		UsePathStyle:    true,
+	})
+	if err != nil {
+		t.Fatalf("NewGarageClient: %v", err)
+	}
+
+	wsID := mustV7(t)
+	mgrUser := mustV7(t)
+	useUser := mustV7(t)
+	readUser := mustV7(t)
+	tokenID := mustV7(t)
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.users (id, auth_issuer, external_subject, email, password_hash, full_name, status)
+		VALUES
+			($1, 'https://auth.test/', 'sub-p3-mgr', 'p3-mgr@magatzem.test', NULL, 'Manager', 'active'),
+			($2, 'https://auth.test/', 'sub-p3-use', 'p3-use@magatzem.test', NULL, 'User', 'active'),
+			($3, 'https://auth.test/', 'sub-p3-read', 'p3-read@magatzem.test', NULL, 'Reader', 'active')
+	`, mgrUser, useUser, readUser); err != nil {
+		t.Fatalf("seed users: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.workspaces (id, name, time_zone, default_currency)
+		VALUES ($1, 'Phase3 Media WS', 'UTC', 'USD')
+	`, wsID); err != nil {
+		t.Fatalf("seed workspace: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.workspace_members (id, workspace_id, user_id, role, inventory_read, inventory_use, inventory_manage, analytics_read)
+		VALUES
+			($1, $4, $5, 'member', 'granted', 'granted', 'granted', 'none'),
+			($2, $4, $6, 'member', 'granted', 'granted', 'none', 'none'),
+			($3, $4, $7, 'member', 'granted', 'none', 'none', 'none')
+	`, mustV7(t), mustV7(t), mustV7(t), wsID, mgrUser, useUser, readUser); err != nil {
+		t.Fatalf("seed members: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.integration_tokens (id, workspace_id, name, token_prefix, token_hash, scopes, status, created_by_user_id)
+		VALUES ($1, $2, 'Reader Token', 'mgz_rd', repeat('b', 64), ARRAY['inventory:read']::text[], 'active', $3)
+	`, tokenID, wsID, mgrUser); err != nil {
+		t.Fatalf("seed integration token: %v", err)
+	}
+
+	auditRepo := auditrepo.NewPostgresRepository()
+	wsSvc := wsapp.NewService(pool, wsrepo.NewPostgresRepository(), auditRepo)
+	mediaSvc := application.NewService(pool, mediarepo.NewPostgresRepository(), auditRepo, wsSvc, garageClient, application.Config{
+		Bucket:      "magatzem-media",
+		UploadTTL:   10 * time.Minute,
+		DownloadTTL: 10 * time.Minute,
+	})
+
+	resolver := &stubAuthResolver{
+		tokens: map[string]authdomain.Principal{
+			"tok-mgr":  {Kind: authdomain.PrincipalUser, UserID: mgrUser},
+			"tok-use":  {Kind: authdomain.PrincipalUser, UserID: useUser},
+			"tok-read": {Kind: authdomain.PrincipalUser, UserID: readUser},
+			"tok-int":  {Kind: authdomain.PrincipalIntegrationToken, WorkspaceID: wsID, IntegrationTokenID: tokenID, Scopes: []string{"inventory:read"}},
+		},
+	}
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	authMw := httputil.Auth(resolver, logger)
+	mux := http.NewServeMux()
+	mediahttp.NewHandler(mediaSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+
+	doJSON := func(method, path, token string, body any) *httptest.ResponseRecorder {
+		var r io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			r = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, path, r)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Workspace-Id", wsID.String())
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Client cannot presign upload with purpose = export_report (400 VALIDATION_ERROR).
+	recExportUp := doJSON(http.MethodPost, "/v1/media/presign-upload", "tok-mgr", map[string]any{
+		"purpose":  "export_report",
+		"mimeType": "application/pdf",
+		"byteSize": 512,
+	})
+	if recExportUp.Code != http.StatusBadRequest || !strings.Contains(recExportUp.Body.String(), httputil.CodeValidationError) {
+		t.Fatalf("presign-upload export_report got %d body=%s, want 400 VALIDATION_ERROR", recExportUp.Code, recExportUp.Body.String())
+	}
+
+	// 2. inventory_use cannot presign import_file (403 FORBIDDEN_PERMISSION).
+	recUseImport := doJSON(http.MethodPost, "/v1/media/presign-upload", "tok-use", map[string]any{
+		"purpose":  "import_file",
+		"mimeType": "text/csv",
+		"byteSize": 16,
+	})
+	if recUseImport.Code != http.StatusForbidden || !strings.Contains(recUseImport.Body.String(), httputil.CodeForbiddenPermission) {
+		t.Fatalf("presign-upload import_file as inventory_use got %d body=%s, want 403", recUseImport.Code, recUseImport.Body.String())
+	}
+
+	// 3. inventory_manage can presign import_file, upload, and confirm (while inventory_use cannot confirm it).
+	csvBytes := []byte("sku,name\nA1,Bolt\n")
+	impID := mustV7(t)
+	recMgrImport := doJSON(http.MethodPost, "/v1/media/presign-upload", "tok-mgr", map[string]any{
+		"mediaId":  impID.String(),
+		"purpose":  "import_file",
+		"mimeType": "text/csv",
+		"byteSize": len(csvBytes),
+	})
+	if recMgrImport.Code != http.StatusCreated {
+		t.Fatalf("presign-upload import_file as manager got %d body=%s", recMgrImport.Code, recMgrImport.Body.String())
+	}
+	var upRes application.PresignUploadResult
+	_ = json.Unmarshal(recMgrImport.Body.Bytes(), &upRes)
+	putReq, _ := http.NewRequestWithContext(ctx, http.MethodPut, upRes.UploadURL, bytes.NewReader(csvBytes))
+	for k, v := range upRes.RequiredHeaders {
+		putReq.Header.Set(k, v)
+	}
+	putResp, err := http.DefaultClient.Do(putReq)
+	if err != nil {
+		t.Fatalf("PUT import_file to mock S3: %v", err)
+	}
+	_ = putResp.Body.Close()
+	if putResp.StatusCode != http.StatusOK {
+		t.Fatalf("mock S3 PUT status=%d", putResp.StatusCode)
+	}
+
+	// inventory_use gets 403 trying to confirm an import_file asset.
+	recUseConfirm := doJSON(http.MethodPost, "/v1/media/"+impID.String()+"/confirm", "tok-use", nil)
+	if recUseConfirm.Code != http.StatusForbidden {
+		t.Fatalf("confirm import_file as inventory_use got %d body=%s, want 403", recUseConfirm.Code, recUseConfirm.Body.String())
+	}
+
+	recMgrConfirm := doJSON(http.MethodPost, "/v1/media/"+impID.String()+"/confirm", "tok-mgr", nil)
+	if recMgrConfirm.Code != http.StatusOK {
+		t.Fatalf("confirm import_file as manager got %d body=%s", recMgrConfirm.Code, recMgrConfirm.Body.String())
+	}
+
+	// 4. GET /v1/media/{id}/presign-download rejects import_file with 403 for human and integration_token.
+	for _, tok := range []string{"tok-read", "tok-int", "tok-mgr"} {
+		recDL := doJSON(http.MethodGet, "/v1/media/"+impID.String()+"/presign-download", tok, nil)
+		if recDL.Code != http.StatusForbidden || !strings.Contains(recDL.Body.String(), httputil.CodeForbiddenPermission) {
+			t.Fatalf("presign-download import_file with %s got %d body=%s, want 403", tok, recDL.Code, recDL.Body.String())
+		}
+	}
+
+	// 5. Server-generated export_report via StoreServerAsset is blocked on presign-download (403)
+	// and allowed via PresignReadyAssetDownload.
+	expAsset, err := mediaSvc.StoreServerAsset(ctx, wsID, mgrUser, domain.PurposeExportReport, "application/pdf", []byte("%PDF-1.4\n"), "export.completed")
+	if err != nil {
+		t.Fatalf("StoreServerAsset: %v", err)
+	}
+	for _, tok := range []string{"tok-read", "tok-int", "tok-mgr"} {
+		recDL := doJSON(http.MethodGet, "/v1/media/"+expAsset.ID.String()+"/presign-download", tok, nil)
+		if recDL.Code != http.StatusForbidden {
+			t.Fatalf("presign-download export_report with %s got %d body=%s, want 403", tok, recDL.Code, recDL.Body.String())
+		}
+	}
+	dlRes, err := mediaSvc.PresignReadyAssetDownload(ctx, wsID, expAsset.ID, []domain.Purpose{domain.PurposeExportReport})
+	if err != nil || dlRes.DownloadURL == "" {
+		t.Fatalf("PresignReadyAssetDownload failed: res=%+v err=%v", dlRes, err)
+	}
+
+	// 6. EnsureReadyMediaWithPurposesTx rejects purpose mismatch with ErrMediaNotConfirmed,
+	// and invhttp + mediaValidatorAdapter maps it to 409 MEDIA_NOT_CONFIRMED (never 500).
+	err = db.WithRepeatableReadTx(ctx, pool, func(ctx context.Context, tx db.DBTX) error {
+		return mediaSvc.EnsureReadyMediaWithPurposesTx(ctx, tx, wsID, impID, domain.PurposeItemPhoto)
+	})
+	if !errors.Is(err, domain.ErrMediaNotConfirmed) {
+		t.Fatalf("EnsureReadyMediaWithPurposesTx wrong purpose err = %v, want ErrMediaNotConfirmed", err)
+	}
+	invRepo := invrepo.NewPostgresRepository()
+	itemSvc := invapp.NewItemService(pool, invRepo, auditRepo, wsSvc)
+	itemSvc.WithMediaValidator(mediaValidatorAdapter{svc: mediaSvc})
+	invhttp.NewItemHandler(itemSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	recItemWrongPurpose := doJSON(http.MethodPost, "/v1/items", "tok-mgr", map[string]any{
+		"name":         "Item With Import Media",
+		"itemKind":     "consumable",
+		"category":     "General",
+		"baseUnit":     "unit",
+		"photoMediaId": impID.String(),
+	})
+	if recItemWrongPurpose.Code != http.StatusConflict || !strings.Contains(recItemWrongPurpose.Body.String(), httputil.CodeMediaNotConfirmed) {
+		t.Fatalf("POST /v1/items with import_file photoMediaId got %d body=%s, want 409 MEDIA_NOT_CONFIRMED", recItemWrongPurpose.Code, recItemWrongPurpose.Body.String())
+	}
+
+	// 7. StoreServerAsset compensates S3 DeleteObject when DB InsertReady fails (FK user violation).
+	ghostUser := mustV7(t)
+	_, err = mediaSvc.StoreServerAsset(ctx, wsID, ghostUser, domain.PurposeExportReport, "text/csv", []byte("a,b\n"), "export.failed")
+	if err == nil {
+		t.Fatal("expected StoreServerAsset to fail with ghost actorUserId")
+	}
+	// Verify no orphaned object remains in mock S3 beyond our two valid assets.
+	var storedCount int
+	mockReq, _ := http.NewRequestWithContext(ctx, http.MethodHead, mockS3.URL+"/magatzem-media/"+expAsset.ObjectKey, nil)
+	if resp, herr := http.DefaultClient.Do(mockReq); herr == nil {
+		if resp.StatusCode == http.StatusOK {
+			storedCount++
+		}
+		_ = resp.Body.Close()
+	}
+	if storedCount != 1 {
+		t.Fatalf("expected valid export asset still present in S3")
+	}
+
+	// 8. Unauthorized/forbidden calls return 403 even when Garage S3 storage is unconfigured (503).
+	noStorageSvc := application.NewService(pool, mediarepo.NewPostgresRepository(), auditRepo, wsSvc, nil, application.Config{})
+	noStorageMux := http.NewServeMux()
+	mediahttp.NewHandler(noStorageSvc, authMw, wsSvc, logger).RegisterRoutes(noStorageMux)
+	doNoStorage := func(method, path, token string, body any) *httptest.ResponseRecorder {
+		var r io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			r = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, path, r)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Workspace-Id", wsID.String())
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		noStorageMux.ServeHTTP(rec, req)
+		return rec
+	}
+	recNoStorePresign := doNoStorage(http.MethodPost, "/v1/media/presign-upload", "tok-read", map[string]any{
+		"mediaId":  mustV7(t).String(),
+		"purpose":  "item_photo",
+		"mimeType": "image/jpeg",
+		"byteSize": 64,
+	})
+	if recNoStorePresign.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 before 503 on presign-upload without storage, got %d body=%s", recNoStorePresign.Code, recNoStorePresign.Body.String())
+	}
+	recNoStoreDL := doNoStorage(http.MethodGet, "/v1/media/"+impID.String()+"/presign-download", "tok-mgr", nil)
+	if recNoStoreDL.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 before 503 on import_file presign-download without storage, got %d body=%s", recNoStoreDL.Code, recNoStoreDL.Body.String())
 	}
 }

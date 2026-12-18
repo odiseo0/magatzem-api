@@ -57,7 +57,8 @@ Todas las respuestas `4xx` / `5xx` devuelven:
 | `BATCH_REQUIRED_FOR_POSITIVE_ADJUSTMENT` | `422` | Sobrante físico (`delta > 0`) en artículo `expirable_consumable` durante conteo cíclico; exige ingreso con lote y vencimiento. |
 | `DUPLICATE_EPC` | `409` | El `epc` o `tid` ya está asignado a una etiqueta activa en el workspace. |
 | `UNKNOWN_RFID_TAG` | `422` | Etiqueta RFID no registrada (en `scan-sessions` se registra como incidencia sin abortar la sesión). |
-| `MEDIA_NOT_CONFIRMED` | `409` | El `mediaId` referenciado no existe o no fue confirmado en Garage (`status <> 'ready'`). |
+| `MEDIA_NOT_CONFIRMED` | `409` | El `mediaId` referenciado no existe, su `purpose` no coincide o no fue confirmado en Garage (`status <> 'ready'`). |
+| `INTERNAL_ERROR` | `500` / `503` | Error interno inesperado (`500`) o servicio externo opcional no configurado (`503` cuando `GARAGE_*` o `GOTENBERG_URL` está deshabilitado). |
 
 ---
 
@@ -82,9 +83,11 @@ Todas las respuestas `4xx` / `5xx` devuelven:
 
 | Método y Ruta | Permiso | Propósito |
 | :--- | :--- | :--- |
-| `POST /v1/media/presign-upload` | `inventory_use` o `inventory_manage` | Registra `media_assets` en `pending_upload` y devuelve `uploadUrl` (PUT prefirmada a Garage) + `headers`. Acepta `mediaId` UUIDv7 opcional (para flujo offline). |
-| `POST /v1/media/{mediaId}/confirm` | Creador + (`inventory_use` o `inventory_manage`) | Ejecuta `HeadObject` en Garage, verifica tamaño/MIME y marca el recurso como `ready`. |
-| `GET /v1/media/{mediaId}/presign-download` | `inventory_read` | Emite URL GET prefirmada de corta duración para visualizar/cachear el archivo. |
+| `POST /v1/media/presign-upload` | `inventory_use` / `manage` (`import_file` exige `inventory_manage` humano) | Registra `media_assets` en `pending_upload` y devuelve `uploadUrl` (PUT prefirmada a Garage) + `headers`. Acepta `purpose` de subida cliente (`item_photo`, `incident_photo`, `document`, `import_file`); rechaza `export_report` (`400`). |
+| `POST /v1/media/{mediaId}/confirm` | Creador + permiso del `purpose` | Ejecuta `HeadObject` en Garage, verifica tamaño/MIME y marca el recurso como `ready`. |
+| `GET /v1/media/{mediaId}/presign-download` | `inventory_read` | Emite URL GET prefirmada para `item_photo`, `incident_photo` y `document`. **Bloquea con `403 FORBIDDEN_PERMISSION`** los recursos `import_file` y `export_report`. |
+
+> Retención recomendada en ciclo de vida de Garage S3: `7` días para `export_report` y `30` días para `import_file` y `error_report.xlsx`.
 
 **Ejemplo de `POST /v1/media/presign-upload`:**
 
@@ -242,6 +245,40 @@ Respuesta `200 OK`:
 | `GET /v1/sync/stream` | `inventory_read` | Canal SSE opcional (`text/event-stream`) con soporte de `Last-Event-ID`/`?cursor=`, heartbeat (`: keepalive`), eventos `sync_changed` (`{"cursor": <seq>}`) sin payloads sensibles y cierre `event: revoked` ante revocación de permisos. |
 | `POST /v1/sync/conflicts/{operationId}/resolve` | `inventory_manage` (*human-only*) | Resuelve manualmente un recibo `conflict`/`rejected` (`retry` con `replacementOperationId` opcional o `discard` + `note`) y actualiza `pendingReviewCount` en `/v1/alerts/summary`. |
 
+---
+
+### 2.10 Exportación Excel/CSV, Plantillas Inteligentes y PDFs (Gotenberg v8)
+
+Todos los endpoints de exportación y PDF exigen actor humano (`403` para `integration_token`). Si `GOTENBERG_URL` o `GARAGE_*` no están configurados, devuelven `503 SERVICE UNAVAILABLE` con `code: "INTERNAL_ERROR"` tras validar RBAC.
+
+| Método y Ruta | Permiso | Propósito |
+| :--- | :--- | :--- |
+| `GET /v1/imports/templates/{entity}/xlsx` | `inventory_manage` | Descarga síncrona de plantilla `.xlsx` (`locations`, `suppliers`, `items`, `item_uoms`, `rfid_tags`, `initial_stock`) con columnas de códigos en formato Texto (`@`) y validaciones desplegables. |
+| `GET /v1/restock-orders/{orderId}/pdf` | `inventory_read` | Render PDF síncrono (timeout `20s`) de orden de reposición para envío a proveedor. |
+| `GET /v1/cycle-counts/{cycleCountId}/pdf` | `inventory_read` | Render PDF síncrono del acta de conteo cíclico. |
+| `GET /v1/analytics/weekly-kpis/pdf` | `analytics_read` | Render PDF síncrono del resumen ejecutivo semanal de 4 KPIs. |
+| `POST /v1/exports/labels/pdf` | `inventory_read` | Render PDF síncrono de planchas de etiquetas (`a4_grid`, `letter_grid`, `thermal_50x30`, `thermal_100x50`) con SVG inline QR/Code128 para `itemIds` / `locationIds`. |
+| `POST /v1/exports` | `inventory_read` / `analytics_read` | Encola exportación asíncrona (`202 Accepted`) de `inventory_stock`, `kardex_movements`, `catalog_visual`, `abc_classification`, `replenishment` o `weekly_kpis` en `xlsx`/`csv`/`pdf`. Reportes analíticos exigen `analytics_read`. |
+| `GET /v1/exports/{jobId}` | `inventory_read` / `analytics_read` | Estado y metadatos del trabajo de exportación. |
+| `GET /v1/exports/{jobId}/download` | `inventory_read` / `analytics_read` | URL GET prefirmada en Garage S3 (TTL `export_report`: `7d`) cuando `status = 'completed'`. |
+
+---
+
+### 2.11 Importación Masiva Excel/CSV (`Staging`, `Dry-Run`, `Commit` Idempotente)
+
+Todos los endpoints `/v1/imports*` exigen actor humano y permiso `inventory_manage`. Topes: `25 MiB`/archivo; `2,000` filas para `initial_stock` y modo `all_or_nothing`; `25,000` filas para maestros en `valid_only` (chunks de `200`).
+
+| Método y Ruta | Permiso | Propósito |
+| :--- | :--- | :--- |
+| `POST /v1/imports` | `inventory_manage` | Crea un job de importación leyendo un `import_file` ya confirmado, validando *magic bytes*, encoding/delimitador/hojas, época 1900/1904 y mapeo automático sugerido. |
+| `GET /v1/imports/{jobId}` | `inventory_manage` | Devuelve detalle del job y hasta 100 filas en error (`errorRows`). |
+| `POST /v1/imports/{jobId}/validate` | `inventory_manage` | Ejecuta *dry-run* en *streaming* sin tocar tablas operativas; valida tipos, lotes/vencimiento (`localToday`), jerarquía `<= 64`, genera `row_operation_id` UUIDv7 y sube `error_report.xlsx` si hay errores. |
+| `POST /v1/imports/{jobId}/commit` | `inventory_manage` | Encola (`202 Accepted`, idempotente) la aplicación transaccional de filas validadas mediante worker `FOR UPDATE SKIP LOCKED` y `WithDeferredSyncChanges`. |
+| `GET /v1/imports/{jobId}/error-report` | `inventory_manage` | Emite URL GET prefirmada en Garage S3 para descargar `error_report.xlsx`. |
+| `GET /v1/imports/mapping-templates` | `inventory_manage` | Lista plantillas reutilizables de mapeo (`?entityKind=...`). |
+| `POST /v1/imports/mapping-templates` | `inventory_manage` | Guarda plantilla reutilizable de mapeo por entidad. |
+| `DELETE /v1/imports/mapping-templates/{templateId}` | `inventory_manage` | Elimina plantilla de mapeo del workspace. |
+
 **Ejemplo de `POST /v1/sync/operations`:**
 
 ```json
@@ -297,3 +334,5 @@ Respuesta `200 OK`:
 | `SetMemberPermissions` | **Online-only** | `owner` | Aplicación RBAC inmediata en servidor (`WorkspaceRBAC`) + evento `sync_change_log` (`members`). |
 | `CreateIntegrationToken` / `RevokeIntegrationToken` | **Online-only** | `owner` | Gestión de credenciales externas. |
 | `ResolveEscalatedSyncConflict` | **Online-only** | `inventory_manage` | Requiere lectura viva de servidor antes de reintentar o descartar. |
+| `BulkImportAndTemplates` (`/v1/imports*`) | **Online-only** | `inventory_manage` *(human-only)* | Pipeline Garage `import_file` → Preview → Dry-Run → Worker `Commit` idempotente (`200`-row chunks). |
+| `ExportReportsAndPDFs` (`/v1/exports*`, `/v1/*/pdf`) | **Online-only** | `inventory_read` / `analytics_read` *(human-only)* | Streaming `.xlsx`/`.csv` con OWASP Formula Escape y PDFs Gotenberg v8. |

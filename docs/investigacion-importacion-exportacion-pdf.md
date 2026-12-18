@@ -93,7 +93,7 @@ Catálogo único de entidades importables:
 
 ### 4.3 Plantillas Inteligentes `.xlsx`
 
-Exponer **`GET /v1/imports/templates/{entity}`** *(segmento entero compatible con Go 1.22+ `http.ServeMux`, nunca `{entity}.xlsx`)* en `internal/exports/http` (`inventory_manage`, `human-only`), sirviendo `Content-Disposition: attachment; filename="<entity>-template.xlsx"`:
+Exponer **`GET /v1/imports/templates/{entity}/xlsx`** *(segmento entero compatible con Go 1.22+ `http.ServeMux` y sin colisión con `/v1/imports/{jobId}/error-report`, nunca `{entity}.xlsx`)* en `internal/exports/http` (`inventory_manage`, `human-only`), sirviendo `Content-Disposition: attachment; filename="<entity>-template.xlsx"`:
 * Columnas de identificadores (`sku`, `barcode`, `qr_token`, `epc`, `tid`, `location_code`, `phone`, `batch_code`) formateadas explícitamente como **Texto (`@`)**.
 * Listas desplegables nativas de Excel (*Data Validation*) para enums válidos (`itemKind`, `baseUnit`, `locationType`, `locationRole`, `tagType`, `targetType`, `currency`).
 * Primera fila congelada (`FreezePanes`) y fila de ejemplo clara.
@@ -129,7 +129,7 @@ Exponer **`GET /v1/imports/templates/{entity}`** *(segmento entero compatible co
 ### 6.3 Flujo Síncrono vs. Asíncrono y Endpoints
 
 * **Descarga directa (síncrona, máx. ~20 págs, timeout Gotenberg `20s`):**
-  * `GET /v1/imports/templates/{entity}` (`inventory_manage`)
+  * `GET /v1/imports/templates/{entity}/xlsx` (`inventory_manage`)
   * `GET /v1/restock-orders/{orderId}/pdf` (`inventory_read`)
   * `GET /v1/cycle-counts/{cycleCountId}/pdf` (`inventory_read`)
   * `GET /v1/analytics/weekly-kpis/pdf` (`analytics_read`)
@@ -146,7 +146,7 @@ Antes de cerrar el diseño, se auditó cada pieza contra `migrations/0001..0007`
 
 | # | Inconsistencia / Falla crítica detectada | Evidencia exacta en el repositorio | Corrección aplicada al diseño y plan |
 |---|---|---|---|
-| **1** | **Go 1.22+ `ServeMux` entra en `panic` con `{entity}.xlsx`** | `cmd/api/main.go` usa `http.ServeMux` de Go 1.22+ y `TestOpenAPIRoutesMatchLiveServeMux` (`internal/contracts/contracts_test.go:337-347`) exige que cada wildcard `{name}` abarque un segmento completo. | Cambiar la ruta a **`GET /v1/imports/templates/{entity}`** con `Content-Disposition: attachment; filename="<entity>-template.xlsx"` asignada a `internal/exports/http`. |
+| **1** | **Go 1.22+ `ServeMux` entra en `panic` con `{entity}.xlsx` o rutas 4-segmentos ambiguas** | `cmd/api/main.go` usa `http.ServeMux` de Go 1.22+ y `TestOpenAPIRoutesMatchLiveServeMux` (`internal/contracts/contracts_test.go:337-347`) exige que cada wildcard `{name}` abarque un segmento completo sin ambigüedad con `/v1/imports/{jobId}/error-report`. | Usar **`GET /v1/imports/templates/{entity}/xlsx`** con `Content-Disposition: attachment; filename="<entity>-template.xlsx"` asignada a `internal/exports/http`. |
 | **2** | **Deadlock AB-BA (`40P01`) en chunks si los servicios maestros no difieren `sync_change_log`** | Solo `MovementService`, `IncidentService`, `CycleCountService`, `RestockService` y `AlertTemplateService` usan `emitSyncChange`/`WithDeferredSyncChanges` (`sync_defer.go`). `LocationService`, `SupplierService`, `ItemService` y `rfid/application.Service` llaman directamente a `AppendSyncChange` (que toma `pg_advisory_xact_lock('mag_sync_log', ws)` desde la fila 1 del chunk antes de bloquear filas 2..N). | Añadir tarea prerrequisito (**`T14`**) para migrar `LocationService`, `SupplierService`, `ItemService` y `rfid/application.Service` a `emitSyncChange`, y envolver cada chunk de `Commit` (`T16`) en `invapp.WithDeferredSyncChanges` + `FlushDeferredSyncChanges`. |
 | **3** | **Falsa idempotencia de retry y vacío de `manageReceipt` / `upsert` / `ExpectedVersion`** | Los `*Tx` maestros (`LocationService`, `SupplierService`, `ItemService`, `rfid/application.Service`) no aceptan `operation_id`, y todos los `UpdateTx` exigen `ExpectedVersion >= 1`. Además `MovementService.RecordTx` solo crea recibos en `sync_operation_receipts` si `manageReceipt = true`. | Persistir `row_status` (`committed`) y `committed_entity_id` en `import_job_rows` **dentro de la misma TX del chunk** para omitir filas ya aplicadas en reintentos; usar `manageReceipt = false` en `initial_stock` (sin inflar `sync_operation_receipts`); definir `importMode` (`create_only`/`upsert`), claves naturales, lectura bloqueada de `ExpectedVersion` y `domain.Optional{Set: false}`. |
 | **4** | **Símbolo inexistente `Use1904DateTime` en `excelize/v2`** | La API oficial de `qax-os/excelize/v2` expone `props, err := f.GetWorkbookProps()` y `props.Date1904 (*bool)`. | Usar `f.GetWorkbookProps().Date1904` en toda la documentación, lector `.xlsx` y pruebas (`T12`). |

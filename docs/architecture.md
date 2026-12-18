@@ -128,6 +128,7 @@ magatzem-api/
     │   ├── config/             # Configuración tipada por entorno
     │   ├── db/                 # Pool pgx/v5, helper transaccional único, tx context
     │   ├── httputil/           # Middlewares, JSON helpers, envelope de error, slog
+    │   ├── pdf/                # Cliente Gotenberg v8 (HTML-to-PDF acotado)
     │   └── storage/            # Cliente S3 (aws-sdk-go-v2) apuntando a Garage
     ├── auth/                   # JWT, refresh tokens, integration_tokens (SHA-256)
     ├── workspaces/             # Workspaces, miembros y permisos RBAC
@@ -162,10 +163,10 @@ Las fotografías de productos (Día 1), fotos de incidencias en muelle (10 segun
 
 ### 4.2 Flujo en 3 pasos (Online) y Cola Offline en Cliente
 
-1. **Reserva de subida:** el cliente llama a `POST /v1/media/presign-upload` indicando `purpose` (`item_photo | incident_photo | document`), `mimeType`, `byteSize` y `sha256` (opcionalmente proponiendo su `mediaId` UUIDv7 pregenerado). La API crea un registro en `media_assets` con estado `pending_upload` y devuelve `uploadUrl` (TTL corto, p. ej. 5–10 min).
+1. **Reserva de subida:** el cliente llama a `POST /v1/media/presign-upload` indicando `purpose` (`item_photo | incident_photo | document | import_file`), `mimeType`, `byteSize` y `sha256` (opcionalmente proponiendo su `mediaId` UUIDv7 pregenerado). La API crea un registro en `media_assets` con estado `pending_upload` y devuelve `uploadUrl` (TTL corto, p. ej. 5–10 min). Los archivos `import_file` exigen `inventory_manage` y usuario humano; `export_report` es de uso exclusivo del servidor.
 2. **Transferencia directa:** el cliente ejecuta `PUT` directo hacia Garage con la `uploadUrl`.
 3. **Confirmación:** el cliente llama a `POST /v1/media/{mediaId}/confirm`. `magatzem-api` consulta `HeadObject` en Garage, valida existencia, tamaño y `Content-Type` y cambia el estado a `ready`.
-4. **Descarga segura:** para visualizar una imagen no cacheada localmente, el cliente solicita `GET /v1/media/{mediaId}/presign-download` (o resuelve lote) y recibe una URL GET prefirmada con TTL corto, cacheando el binario en disco local para lectura offline posterior.
+4. **Descarga segura:** para visualizar una imagen no cacheada localmente, el cliente solicita `GET /v1/media/{mediaId}/presign-download` (o resuelve lote) y recibe una URL GET prefirmada con TTL corto, cacheando el binario en disco local para lectura offline posterior. Los activos `import_file` y `export_report` quedan bloqueados (`403`) en `presign-download` y se descargan únicamente vía `/v1/imports/{jobId}/error-report` o `/v1/exports/{jobId}/download`.
 
 **Garantía offline en `magatzem`:** cuando el operario toma una foto sin conexión, el cliente genera localmente el `mediaId` (UUIDv7), guarda la imagen comprimida en caché local y crea el producto o incidencia referenciando ese `mediaId` en SQLite. `magatzem-sync` encola primero la subida a Garage y su confirmación en `media_assets` antes de despachar (vía `depends_on`) la operación que referencia el archivo.
 

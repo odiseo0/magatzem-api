@@ -215,6 +215,25 @@ func TestIncidentServiceAndHTTPFlow(t *testing.T) {
 		t.Fatalf("expected 2 incident sync_change_log entries (create+resolve), got %d", sclCount)
 	}
 
+	// Regression T04: fallback CheckMediaReady rejects ready media with import_file/export_report purpose (409 MEDIA_NOT_CONFIRMED).
+	wrongPurposeMediaID := mustV7(t)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.media_assets
+			(id, workspace_id, bucket, object_key, purpose, mime_type, byte_size, status, created_by_user_id, confirmed_at)
+		VALUES ($1, $2, 'bkt', 'k-exp-wrong-purpose', 'export_report', 'application/pdf', 128, 'ready', $3, $4)
+	`, wrongPurposeMediaID, ws1, mgrID, fixedNow); err != nil {
+		t.Fatalf("seed export_report media_asset: %v", err)
+	}
+	recWrongPurpose := doReq(http.MethodPost, "/v1/incidents", "tok-use", map[string]any{
+		"incidentType": "damaged",
+		"itemId":       item1.ID.String(),
+		"locationId":   loc1.ID.String(),
+		"photoMediaId": wrongPurposeMediaID.String(),
+	})
+	if recWrongPurpose.Code != http.StatusConflict || !strings.Contains(recWrongPurpose.Body.String(), httputil.CodeMediaNotConfirmed) {
+		t.Fatalf("POST /v1/incidents with export_report photoMediaId got %d body=%s, want 409 MEDIA_NOT_CONFIRMED", recWrongPurpose.Code, recWrongPurpose.Body.String())
+	}
+
 	// Ensure unused error imports stay clean.
 	_ = errors.Is(wsdomain.ErrForbidden, wsdomain.ErrForbidden)
 	_ = uuid.Nil

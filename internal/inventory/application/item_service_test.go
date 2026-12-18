@@ -322,4 +322,23 @@ func TestItemServiceCatalogMultiUOMLookupAndDetail(t *testing.T) {
 	if reclaimed.Version != 4 || len(reclaimed.UOMs) != 3 {
 		t.Fatalf("unexpected reclaimed item version=%d uoms=%d", reclaimed.Version, len(reclaimed.UOMs))
 	}
+
+	// Regression T04: fallback CheckMediaReady rejects ready media whose purpose is not item_photo.
+	importMediaID := mustV7(t)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.media_assets
+			(id, workspace_id, bucket, object_key, purpose, mime_type, byte_size, status, created_by_user_id, confirmed_at)
+		VALUES ($1, $2, 'bkt', 'k-imp-wrong-purpose', 'import_file', 'text/csv', 64, 'ready', $3, $4)
+	`, importMediaID, ws1, managerID, now); err != nil {
+		t.Fatalf("seed import_file media_asset: %v", err)
+	}
+	if _, err := itemSvc.Create(ctx, mgr, ws1, application.CreateItemInput{
+		Name:         "Wrong Purpose Item",
+		PhotoMediaID: &importMediaID,
+		ItemKind:     domain.ItemKindConsumable,
+		Category:     "General",
+		BaseUnit:     domain.BaseUnitUnit,
+	}); !errors.Is(err, domain.ErrMediaNotConfirmed) {
+		t.Fatalf("Create item with import_file photoMediaId err = %v, want ErrMediaNotConfirmed", err)
+	}
 }

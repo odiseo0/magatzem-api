@@ -189,7 +189,7 @@ func TestSchemaIntegrityAudit(t *testing.T) {
 		t.Fatalf("Migrate: %v", err)
 	}
 
-	// 1. All 6 v1 migrations must be recorded.
+	// 1. All 8 migrations must be recorded.
 	expectedMigrations := []string{
 		"0001_identity_workspaces_media.sql",
 		"0002_catalog_stock_batches_operations.sql",
@@ -197,6 +197,8 @@ func TestSchemaIntegrityAudit(t *testing.T) {
 		"0004_integrity_hardening.sql",
 		"0005_authentik_oidc_identity.sql",
 		"0006_users_oidc_pair_strict.sql",
+		"0007_phase2_kardex_sync_hardening.sql",
+		"0008_imports_exports_media_purposes.sql",
 	}
 	for _, m := range expectedMigrations {
 		var exists bool
@@ -208,7 +210,7 @@ func TestSchemaIntegrityAudit(t *testing.T) {
 		}
 	}
 
-	// 2. Verify all 24 tables exist in schema magatzem (refresh_tokens dropped in 0005).
+	// 2. Verify all 28 tables exist in schema magatzem (24 in v1 + 4 added in 0008).
 	var tableCount int
 	if err := pool.QueryRow(ctx, `
 		SELECT COUNT(*) FROM information_schema.tables
@@ -216,8 +218,8 @@ func TestSchemaIntegrityAudit(t *testing.T) {
 	`).Scan(&tableCount); err != nil {
 		t.Fatalf("count tables: %v", err)
 	}
-	if tableCount != 24 {
-		t.Fatalf("magatzem table count = %d, want 24", tableCount)
+	if tableCount != 28 {
+		t.Fatalf("magatzem table count = %d, want 28", tableCount)
 	}
 
 	// 3. Verify all constraints, indexes, and triggers in magatzem respect PostgreSQL 63-byte NAMEDATALEN.

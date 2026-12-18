@@ -41,6 +41,8 @@ func clearConfigEnv(t *testing.T) {
 		"GARAGE_ENDPOINT", "GARAGE_REGION", "GARAGE_BUCKET", "GARAGE_ACCESS_KEY_ID",
 		"GARAGE_SECRET_ACCESS_KEY", "GARAGE_USE_PATH_STYLE",
 		"GARAGE_PRESIGN_UPLOAD_TTL", "GARAGE_PRESIGN_DOWNLOAD_TTL",
+		"GOTENBERG_URL", "GOTENBERG_TIMEOUT", "GOTENBERG_MAX_CONCURRENCY",
+		"GOTENBERG_BASIC_AUTH_USER", "GOTENBERG_BASIC_AUTH_PASSWORD",
 	}
 	for _, k := range keys {
 		prev, had := os.LookupEnv(k)
@@ -100,6 +102,12 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if !cfg.Garage.UsePathStyle || cfg.Garage.Region != "garage" || cfg.Garage.PresignUploadTTL != 15*time.Minute {
 		t.Fatalf("unexpected default Garage config: %+v", cfg.Garage)
+	}
+	if cfg.Gotenberg.Enabled {
+		t.Fatal("expected Gotenberg.Enabled=false when GOTENBERG_URL is unset")
+	}
+	if cfg.Gotenberg.Timeout != 20*time.Second || cfg.Gotenberg.MaxConcurrency != 3 {
+		t.Fatalf("unexpected default Gotenberg config: %+v", cfg.Gotenberg)
 	}
 }
 
@@ -332,5 +340,50 @@ func TestValidateHTTPURLRejectsEmbeddedCredentials(t *testing.T) {
 	t.Setenv("GARAGE_SECRET_ACCESS_KEY", "GS_TEST")
 	if _, err := Load(); err == nil {
 		t.Fatal("expected error for GARAGE_ENDPOINT with embedded userinfo")
+	}
+}
+
+func TestLoadGotenbergValidationAndRedaction(t *testing.T) {
+	setIsolatedWorkdir(t)
+	clearConfigEnv(t)
+
+	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db")
+	t.Setenv("AUTHENTIK_ISSUER_URL", "https://auth.example.com/application/o/magatzem/")
+	t.Setenv("AUTHENTIK_AUDIENCE", "magatzem-client")
+
+	// Reject embedded credentials in GOTENBERG_URL.
+	t.Setenv("GOTENBERG_URL", "http://user:pass@gotenberg:3000")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for GOTENBERG_URL with embedded credentials")
+	}
+
+	// Reject mismatched basic auth user/password pair.
+	t.Setenv("GOTENBERG_URL", "http://gotenberg:3000")
+	t.Setenv("GOTENBERG_BASIC_AUTH_USER", "got-user")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error when GOTENBERG_BASIC_AUTH_PASSWORD is missing")
+	}
+
+	t.Setenv("GOTENBERG_BASIC_AUTH_PASSWORD", "SUPER_SECRET_GOTENBERG_PASS")
+	t.Setenv("GOTENBERG_TIMEOUT", "18s")
+	t.Setenv("GOTENBERG_MAX_CONCURRENCY", "4")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() with valid Gotenberg config failed: %v", err)
+	}
+	if !cfg.Gotenberg.Enabled || cfg.Gotenberg.URL != "http://gotenberg:3000" || cfg.Gotenberg.Timeout != 18*time.Second || cfg.Gotenberg.MaxConcurrency != 4 {
+		t.Fatalf("unexpected Gotenberg config: %+v", cfg.Gotenberg)
+	}
+
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("cfg", slog.Any("cfg", cfg))
+	logged := buf.String()
+	for _, secret := range []string{"got-user", "SUPER_SECRET_GOTENBERG_PASS"} {
+		if strings.Contains(logged, secret) {
+			t.Fatalf("Gotenberg secret %q leaked in slog: %s", secret, logged)
+		}
+		if strings.Contains(cfg.String(), secret) || strings.Contains(cfg.Gotenberg.String(), secret) {
+			t.Fatalf("Gotenberg secret %q leaked in String()", secret)
+		}
 	}
 }

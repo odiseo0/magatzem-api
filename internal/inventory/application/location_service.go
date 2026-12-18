@@ -372,7 +372,7 @@ func (s *LocationService) execCreateLocationTx(
 		return domain.Location{}, 0, err
 	}
 
-	seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "location", saved.ID, "upsert", saved, now)
+	seq, err := emitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "location", saved.ID, "upsert", saved, now)
 	if err != nil {
 		return domain.Location{}, 0, fmt.Errorf("append location sync change: %w", err)
 	}
@@ -530,7 +530,7 @@ func (s *LocationService) execUpdateLocationTx(
 		return domain.Location{}, 0, err
 	}
 
-	seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "location", saved.ID, "upsert", saved, now)
+	seq, err := emitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "location", saved.ID, "upsert", saved, now)
 	if err != nil {
 		return domain.Location{}, 0, fmt.Errorf("append location sync change: %w", err)
 	}

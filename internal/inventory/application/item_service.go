@@ -163,9 +163,9 @@ func (s *ItemService) WithMediaValidator(mv MediaValidator) {
 
 func (s *ItemService) ensureMediaReadyTx(ctx context.Context, tx db.DBTX, workspaceID, mediaID uuid.UUID) error {
 	if s.media != nil {
-		return s.media.EnsureReadyMediaTx(ctx, tx, workspaceID, mediaID)
+		return s.media.EnsureReadyMediaWithPurposesTx(ctx, tx, workspaceID, mediaID, "item_photo")
 	}
-	ready, err := s.repo.CheckMediaReady(ctx, tx, workspaceID, mediaID)
+	ready, err := s.repo.CheckMediaReady(ctx, tx, workspaceID, mediaID, "item_photo")
 	if err != nil {
 		return fmt.Errorf("check photo media: %w", err)
 	}
@@ -558,12 +558,12 @@ func (s *ItemService) execCreateItemTx(
 		savedUOMs = append(savedUOMs, savedUOM)
 	}
 
-	maxSeq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "item", savedItem.ID, "upsert", savedItem, now)
+	maxSeq, err := emitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "item", savedItem.ID, "upsert", savedItem, now)
 	if err != nil {
 		return domain.ItemWithUOMs{}, 0, fmt.Errorf("append item sync change: %w", err)
 	}
 	for _, u := range savedUOMs {
-		seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "item_uom", u.ID, "upsert", u, now)
+		seq, err := emitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "item_uom", u.ID, "upsert", u, now)
 		if err != nil {
 			return domain.ItemWithUOMs{}, 0, fmt.Errorf("append item_uom sync change: %w", err)
 		}
@@ -752,7 +752,7 @@ func (s *ItemService) execUpdateItemTx(
 
 	// Emit sync_change_log entries after all row locks and DB writes so mag_sync_log is acquired last
 	// without risk of lock-order inversion, keeping parent item changes ahead of child UOM changes.
-	maxSeq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "item", savedItem.ID, "upsert", savedItem, now)
+	maxSeq, err := emitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "item", savedItem.ID, "upsert", savedItem, now)
 	if err != nil {
 		return domain.ItemWithUOMs{}, 0, fmt.Errorf("append item sync change: %w", err)
 	}
@@ -762,7 +762,7 @@ func (s *ItemService) execUpdateItemTx(
 			"workspaceId": workspaceID,
 			"itemId":      itemID,
 		}
-		seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "item_uom", del.ID, "delete", delPayload, now)
+		seq, err := emitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "item_uom", del.ID, "delete", delPayload, now)
 		if err != nil {
 			return domain.ItemWithUOMs{}, 0, fmt.Errorf("append item_uom delete sync change: %w", err)
 		}
@@ -774,7 +774,7 @@ func (s *ItemService) execUpdateItemTx(
 		if !in.UOMs.Set {
 			break
 		}
-		seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "item_uom", u.ID, "upsert", u, now)
+		seq, err := emitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "item_uom", u.ID, "upsert", u, now)
 		if err != nil {
 			return domain.ItemWithUOMs{}, 0, fmt.Errorf("append item_uom upsert sync change: %w", err)
 		}
@@ -1001,7 +1001,7 @@ func (s *ItemService) execUpsertItemUOMTx(
 		return domain.ItemUOM{}, 0, err
 	}
 
-	seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "item_uom", saved.ID, "upsert", saved, now)
+	seq, err := emitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "item_uom", saved.ID, "upsert", saved, now)
 	if err != nil {
 		return domain.ItemUOM{}, 0, fmt.Errorf("append item_uom sync change: %w", err)
 	}

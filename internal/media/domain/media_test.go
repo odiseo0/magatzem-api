@@ -43,6 +43,33 @@ func TestBuildObjectKeyAndValidation(t *testing.T) {
 	if _, err := BuildObjectKey(wsID, uuid.New(), PurposeItemPhoto, "image/png", now); !errors.Is(err, ErrValidation) {
 		t.Fatalf("expected ErrValidation for UUIDv4 mediaID, got %v", err)
 	}
+
+	// Phase 3 purposes: import_file and export_report.
+	if PurposeExportReport.ClientUploadValid() {
+		t.Fatal("export_report must not be client-uploadable")
+	}
+	if !PurposeImportFile.ClientUploadValid() {
+		t.Fatal("import_file must be client-uploadable")
+	}
+	xlsxMime := "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	impKey, err := BuildObjectKey(wsID, mediaID, PurposeImportFile, xlsxMime, now)
+	if err != nil || !strings.HasSuffix(impKey, ".xlsx") {
+		t.Fatalf("BuildObjectKey import_file xlsx = (%q, %v)", impKey, err)
+	}
+	csvKey, err := BuildObjectKey(wsID, mediaID, PurposeImportFile, "text/csv; charset=utf-8", now)
+	if err != nil || !strings.HasSuffix(csvKey, ".csv") {
+		t.Fatalf("BuildObjectKey import_file csv = (%q, %v)", csvKey, err)
+	}
+	expKey, err := BuildObjectKey(wsID, mediaID, PurposeExportReport, "application/pdf", now)
+	if err != nil || !strings.HasSuffix(expKey, ".pdf") {
+		t.Fatalf("BuildObjectKey export_report pdf = (%q, %v)", expKey, err)
+	}
+	if _, err := BuildObjectKey(wsID, mediaID, PurposeImportFile, "image/webp", now); !errors.Is(err, ErrValidation) {
+		t.Fatalf("expected ErrValidation for image/webp on import_file, got %v", err)
+	}
+	if _, err := BuildObjectKey(wsID, mediaID, PurposeItemPhoto, xlsxMime, now); !errors.Is(err, ErrValidation) {
+		t.Fatalf("expected ErrValidation for xlsx on item_photo, got %v", err)
+	}
 }
 
 func TestValidateByteSizeAndSHA256(t *testing.T) {

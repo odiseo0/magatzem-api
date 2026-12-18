@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Etiquetas QR y Código de Barras</title>
+<style>
+{{if eq .Preset "thermal_50x30"}}
+  @page { size: 50mm 30mm; margin: 1.5mm; }
+  body { margin: 0; font-family: 'DejaVu Sans', 'Liberation Sans', Arial, sans-serif; color: #000000; }
+  .label { width: 47mm; height: 27mm; display: flex; align-items: center; gap: 2mm; page-break-after: always; break-after: page; overflow: hidden; }
+  .label:last-child { page-break-after: auto; break-after: auto; }
+  .qr { width: 20mm; height: 20mm; flex-shrink: 0; }
+  .qr svg { width: 100%; height: 100%; display: block; }
+  .text { flex: 1; min-width: 0; }
+  .title { font-size: 7.5pt; font-weight: 700; line-height: 1.15; max-height: 16pt; overflow: hidden; }
+  .code { font-size: 6.5pt; font-variant-numeric: tabular-nums; margin-top: 1mm; }
+  .bc svg { width: 100%; height: 7mm; display: block; margin-top: 1mm; }
+{{else if eq .Preset "thermal_100x50"}}
+  @page { size: 100mm 50mm; margin: 2.5mm; }
+  body { margin: 0; font-family: 'DejaVu Sans', 'Liberation Sans', Arial, sans-serif; color: #000000; }
+  .label { width: 95mm; height: 45mm; display: flex; align-items: center; gap: 4mm; page-break-after: always; break-after: page; overflow: hidden; }
+  .label:last-child { page-break-after: auto; break-after: auto; }
+  .qr { width: 32mm; height: 32mm; flex-shrink: 0; }
+  .qr svg { width: 100%; height: 100%; display: block; }
+  .text { flex: 1; min-width: 0; }
+  .title { font-size: 11pt; font-weight: 700; line-height: 1.2; }
+  .sub { font-size: 8.5pt; color: #334155; margin-top: 1mm; }
+  .code { font-size: 9pt; font-variant-numeric: tabular-nums; margin-top: 1.5mm; }
+  .bc svg { width: 100%; height: 12mm; display: block; margin-top: 2mm; }
+{{else if eq .Preset "letter_grid"}}
+  @page { size: letter; margin: 10mm; }
+  body { margin: 0; font-family: 'DejaVu Sans', 'Liberation Sans', Arial, sans-serif; color: #0f172a; }
+  .sheet { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5mm; }
+  .label { border: 1px dashed #94a3b8; border-radius: 3px; padding: 3mm; display: flex; align-items: center; gap: 3mm; break-inside: avoid; }
+  .qr { width: 19mm; height: 19mm; flex-shrink: 0; }
+  .qr svg { width: 100%; height: 100%; display: block; }
+  .text { flex: 1; min-width: 0; }
+  .title { font-size: 8.5pt; font-weight: 700; line-height: 1.15; word-break: break-word; }
+  .sub { font-size: 7pt; color: #475569; margin-top: 1mm; }
+  .code { font-size: 7.5pt; font-variant-numeric: tabular-nums; margin-top: 1mm; }
+  .bc svg { width: 100%; height: 8mm; display: block; margin-top: 1.5mm; }
+{{else}}
+  @page { size: A4; margin: 10mm; }
+  body { margin: 0; font-family: 'DejaVu Sans', 'Liberation Sans', Arial, sans-serif; color: #0f172a; }
+  .sheet { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5mm; }
+  .label { border: 1px dashed #94a3b8; border-radius: 3px; padding: 3mm; display: flex; align-items: center; gap: 3mm; break-inside: avoid; }
+  .qr { width: 19mm; height: 19mm; flex-shrink: 0; }
+  .qr svg { width: 100%; height: 100%; display: block; }
+  .text { flex: 1; min-width: 0; }
+  .title { font-size: 8.5pt; font-weight: 700; line-height: 1.15; word-break: break-word; }
+  .sub { font-size: 7pt; color: #475569; margin-top: 1mm; }
+  .code { font-size: 7.5pt; font-variant-numeric: tabular-nums; margin-top: 1mm; }
+  .bc svg { width: 100%; height: 8mm; display: block; margin-top: 1.5mm; }
+{{end}}
+</style>
+</head>
+<body>
+  <div class="sheet">
+    {{range .Labels}}
+    <div class="label">
+      <div class="qr">{{.QRSVG}}</div>
+      <div class="text">
+        <div class="title">{{.Title}}</div>
+        {{if .Subtitle}}<div class="sub">{{.Subtitle}}</div>{{end}}
+        <div class="code">{{.CodeText}}</div>
+        {{if .BarcodeSVG}}<div class="bc">{{.BarcodeSVG}}</div>{{end}}
+      </div>
+    </div>
+    {{end}}
+  </div>
+</body>
+</html>

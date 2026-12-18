@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	// MaxMediaByteSize bounds uploaded media objects (25 MiB).
+	// MaxMediaByteSize bounds uploaded and generated media objects (25 MiB).
 	MaxMediaByteSize int64 = 25 * 1024 * 1024
 )
 
@@ -35,11 +35,29 @@ const (
 	PurposeItemPhoto     Purpose = "item_photo"
 	PurposeIncidentPhoto Purpose = "incident_photo"
 	PurposeDocument      Purpose = "document"
+	PurposeImportFile    Purpose = "import_file"
+	PurposeExportReport  Purpose = "export_report"
 )
 
-// Valid reports whether p is a supported media purpose.
+// Valid reports whether p is a supported media purpose in PostgreSQL.
 func (p Purpose) Valid() bool {
-	return p == PurposeItemPhoto || p == PurposeIncidentPhoto || p == PurposeDocument
+	switch p {
+	case PurposeItemPhoto, PurposeIncidentPhoto, PurposeDocument, PurposeImportFile, PurposeExportReport:
+		return true
+	default:
+		return false
+	}
+}
+
+// ClientUploadValid reports whether a client may request a presigned upload for p.
+// Server-generated export_report assets are never uploadable by clients.
+func (p Purpose) ClientUploadValid() bool {
+	switch p {
+	case PurposeItemPhoto, PurposeIncidentPhoto, PurposeDocument, PurposeImportFile:
+		return true
+	default:
+		return false
+	}
 }
 
 // Status represents the lifecycle state of a media asset.
@@ -104,6 +122,40 @@ func ExtensionForPurposeAndMime(purpose Purpose, mimeType string) (string, error
 		return "", err
 	}
 
+	switch purpose {
+	case PurposeItemPhoto, PurposeIncidentPhoto:
+		return imageExtensionForMime(norm, purpose)
+	case PurposeDocument:
+		if norm == "application/pdf" {
+			return "pdf", nil
+		}
+		return imageExtensionForMime(norm, purpose)
+	case PurposeImportFile:
+		switch norm {
+		case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+			return "xlsx", nil
+		case "text/csv", "application/csv", "text/plain":
+			return "csv", nil
+		default:
+			return "", fmt.Errorf("%w: unsupported mimeType %q for purpose %q", ErrValidation, norm, purpose)
+		}
+	case PurposeExportReport:
+		switch norm {
+		case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+			return "xlsx", nil
+		case "text/csv", "application/csv":
+			return "csv", nil
+		case "application/pdf":
+			return "pdf", nil
+		default:
+			return "", fmt.Errorf("%w: unsupported mimeType %q for purpose %q", ErrValidation, norm, purpose)
+		}
+	default:
+		return "", fmt.Errorf("%w: unsupported purpose %q", ErrValidation, purpose)
+	}
+}
+
+func imageExtensionForMime(norm string, purpose Purpose) (string, error) {
 	switch norm {
 	case "image/jpeg":
 		return "jpg", nil
@@ -115,11 +167,6 @@ func ExtensionForPurposeAndMime(purpose Purpose, mimeType string) (string, error
 		return "heic", nil
 	case "image/heif":
 		return "heif", nil
-	case "application/pdf":
-		if purpose != PurposeDocument {
-			return "", fmt.Errorf("%w: mimeType application/pdf is only allowed for document purpose", ErrValidation)
-		}
-		return "pdf", nil
 	default:
 		return "", fmt.Errorf("%w: unsupported mimeType %q for purpose %q", ErrValidation, norm, purpose)
 	}

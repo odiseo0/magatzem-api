@@ -69,6 +69,35 @@ func (c GarageConfig) String() string {
 		c.Enabled, c.Endpoint, c.Region, c.Bucket, redactIfSet(c.AccessKeyID), redactIfSet(c.SecretAccessKey), c.UsePathStyle)
 }
 
+// GotenbergConfig holds optional Gotenberg v8 PDF renderer settings.
+// When Enabled is false in local development, PDF endpoints return a controlled 503 error.
+type GotenbergConfig struct {
+	Enabled           bool
+	URL               string
+	Timeout           time.Duration
+	MaxConcurrency    int
+	BasicAuthUser     string
+	BasicAuthPassword string
+}
+
+// LogValue redacts Gotenberg Basic Auth credentials when logged with slog.
+func (c GotenbergConfig) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Bool("enabled", c.Enabled),
+		slog.String("url", c.URL),
+		slog.Duration("timeout", c.Timeout),
+		slog.Int("max_concurrency", c.MaxConcurrency),
+		slog.String("basic_auth_user", redactIfSet(c.BasicAuthUser)),
+		slog.String("basic_auth_password", redactIfSet(c.BasicAuthPassword)),
+	)
+}
+
+// String redacts Gotenberg Basic Auth credentials.
+func (c GotenbergConfig) String() string {
+	return fmt.Sprintf("GotenbergConfig{Enabled:%t URL:%s Timeout:%s MaxConcurrency:%d BasicAuthUser:%s BasicAuthPassword:%s}",
+		c.Enabled, c.URL, c.Timeout, c.MaxConcurrency, redactIfSet(c.BasicAuthUser), redactIfSet(c.BasicAuthPassword))
+}
+
 func redactIfSet(v string) string {
 	if v == "" {
 		return ""
@@ -89,6 +118,7 @@ type Config struct {
 	AuthentikClockSkew    time.Duration
 	AuthentikHTTPTimeout  time.Duration
 	Garage                GarageConfig
+	Gotenberg             GotenbergConfig
 	LogLevel              slog.Level
 	HTTPReadHeaderTimeout time.Duration
 	HTTPReadTimeout       time.Duration
@@ -114,6 +144,7 @@ func (c Config) LogValue() slog.Value {
 		slog.Duration("authentik_clock_skew", c.AuthentikClockSkew),
 		slog.Duration("authentik_http_timeout", c.AuthentikHTTPTimeout),
 		slog.Any("garage", c.Garage),
+		slog.Any("gotenberg", c.Gotenberg),
 		slog.String("log_level", c.LogLevel.String()),
 		slog.Duration("http_read_header_timeout", c.HTTPReadHeaderTimeout),
 		slog.Duration("http_read_timeout", c.HTTPReadTimeout),
@@ -127,8 +158,8 @@ func (c Config) LogValue() slog.Value {
 
 // String redacts sensitive credentials.
 func (c Config) String() string {
-	return fmt.Sprintf("Config{HTTPAddr:%s LogLevel:%s AuthentikIssuerURL:%s AuthentikAudience:%s AuthentikClientID:%s Garage:%s DatabaseURL:[REDACTED]}",
-		c.HTTPAddr, c.LogLevel.String(), c.AuthentikIssuerURL, c.AuthentikAudience, c.AuthentikClientID, c.Garage.String())
+	return fmt.Sprintf("Config{HTTPAddr:%s LogLevel:%s AuthentikIssuerURL:%s AuthentikAudience:%s AuthentikClientID:%s Garage:%s Gotenberg:%s DatabaseURL:[REDACTED]}",
+		c.HTTPAddr, c.LogLevel.String(), c.AuthentikIssuerURL, c.AuthentikAudience, c.AuthentikClientID, c.Garage.String(), c.Gotenberg.String())
 }
 
 type envLookup func(key string) (string, bool)
@@ -242,6 +273,11 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	gotenbergCfg, err := loadGotenbergFromEnv(lookup)
+	if err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		DatabaseURL:           dbCfg.DatabaseURL,
 		HTTPAddr:              httpAddr,
@@ -254,6 +290,7 @@ func Load() (Config, error) {
 		AuthentikClockSkew:    clockSkew,
 		AuthentikHTTPTimeout:  authentikHTTPTimeout,
 		Garage:                garageCfg,
+		Gotenberg:             gotenbergCfg,
 		LogLevel:              logLevel,
 		HTTPReadHeaderTimeout: readHeaderTimeout,
 		HTTPReadTimeout:       readTimeout,
@@ -299,21 +336,22 @@ func loadDatabaseFromEnv(lookup envLookup) (DatabaseConfig, error) {
 	}, nil
 }
 
-func loadGarageFromEnv(lookup envLookup) (GarageConfig, error) {
-	trimEnv := func(key string) string {
-		if v, ok := lookup(key); ok {
-			return strings.TrimSpace(v)
-		}
-		return ""
+func trimEnv(lookup envLookup, key string) string {
+	if v, ok := lookup(key); ok {
+		return strings.TrimSpace(v)
 	}
-	endpoint := trimEnv("GARAGE_ENDPOINT")
-	region := trimEnv("GARAGE_REGION")
+	return ""
+}
+
+func loadGarageFromEnv(lookup envLookup) (GarageConfig, error) {
+	endpoint := trimEnv(lookup, "GARAGE_ENDPOINT")
+	region := trimEnv(lookup, "GARAGE_REGION")
 	if region == "" {
 		region = "garage"
 	}
-	bucket := trimEnv("GARAGE_BUCKET")
-	accessKey := trimEnv("GARAGE_ACCESS_KEY_ID")
-	secretKey := trimEnv("GARAGE_SECRET_ACCESS_KEY")
+	bucket := trimEnv(lookup, "GARAGE_BUCKET")
+	accessKey := trimEnv(lookup, "GARAGE_ACCESS_KEY_ID")
+	secretKey := trimEnv(lookup, "GARAGE_SECRET_ACCESS_KEY")
 
 	usePathStyle, err := parseBoolEnv(lookup, "GARAGE_USE_PATH_STYLE", true)
 	if err != nil {
@@ -365,6 +403,45 @@ func loadGarageFromEnv(lookup envLookup) (GarageConfig, error) {
 		UsePathStyle:       usePathStyle,
 		PresignUploadTTL:   uploadTTL,
 		PresignDownloadTTL: downloadTTL,
+	}, nil
+}
+
+func loadGotenbergFromEnv(lookup envLookup) (GotenbergConfig, error) {
+	rawURL := trimEnv(lookup, "GOTENBERG_URL")
+	timeout, err := parseDurationEnv(lookup, "GOTENBERG_TIMEOUT", 20*time.Second)
+	if err != nil {
+		return GotenbergConfig{}, err
+	}
+	maxConc32, err := parseInt32Env(lookup, "GOTENBERG_MAX_CONCURRENCY", 3)
+	if err != nil {
+		return GotenbergConfig{}, err
+	}
+	if maxConc32 < 1 || maxConc32 > 32 {
+		return GotenbergConfig{}, errors.New("GOTENBERG_MAX_CONCURRENCY must be between 1 and 32")
+	}
+	authUser := trimEnv(lookup, "GOTENBERG_BASIC_AUTH_USER")
+	authPass := trimEnv(lookup, "GOTENBERG_BASIC_AUTH_PASSWORD")
+	if (authUser == "") != (authPass == "") {
+		return GotenbergConfig{}, errors.New("GOTENBERG_BASIC_AUTH_USER and GOTENBERG_BASIC_AUTH_PASSWORD must both be set")
+	}
+
+	if rawURL == "" {
+		return GotenbergConfig{
+			Enabled:        false,
+			Timeout:        timeout,
+			MaxConcurrency: int(maxConc32),
+		}, nil
+	}
+	if err := validateHTTPURL("GOTENBERG_URL", rawURL); err != nil {
+		return GotenbergConfig{}, err
+	}
+	return GotenbergConfig{
+		Enabled:           true,
+		URL:               strings.TrimRight(rawURL, "/"),
+		Timeout:           timeout,
+		MaxConcurrency:    int(maxConc32),
+		BasicAuthUser:     authUser,
+		BasicAuthPassword: authPass,
 	}, nil
 }
 

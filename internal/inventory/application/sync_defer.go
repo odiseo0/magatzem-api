@@ -58,7 +58,9 @@ func WithDeferredSyncChanges(ctx context.Context) (context.Context, *SyncChangeC
 	return context.WithValue(ctx, deferredSyncContextKey{}, c), c, true
 }
 
-func emitSyncChange(
+// EmitSyncChange buffers a sync_change_log entry when a deferred collector is attached to ctx,
+// otherwise appends it immediately via appender inside tx.
+func EmitSyncChange(
 	ctx context.Context,
 	tx db.DBTX,
 	appender SyncChangeAppender,
@@ -82,6 +84,20 @@ func emitSyncChange(
 		return 0, nil
 	}
 	return appender.AppendSyncChange(ctx, tx, workspaceID, audience, entityType, entityID, changeKind, payload, occurredAt)
+}
+
+func emitSyncChange(
+	ctx context.Context,
+	tx db.DBTX,
+	appender SyncChangeAppender,
+	workspaceID uuid.UUID,
+	audience, entityType string,
+	entityID uuid.UUID,
+	changeKind string,
+	payload any,
+	occurredAt time.Time,
+) (int64, error) {
+	return EmitSyncChange(ctx, tx, appender, workspaceID, audience, entityType, entityID, changeKind, payload, occurredAt)
 }
 
 // FlushDeferredSyncChanges appends all buffered changes via appender in exact emission order and returns the max seq.

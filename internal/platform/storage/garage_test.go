@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -60,6 +61,12 @@ func newMockS3Server(t *testing.T) (*httptest.Server, *sync.Map) {
 			w.Header().Set("Content-Length", strconv.Itoa(len(obj.body)))
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(obj.body)
+		case http.MethodDelete:
+			if _, loaded := objects.LoadAndDelete(path); !loaded {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
@@ -200,5 +207,85 @@ func TestGarageClientErrorRedactsCredentials(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), secretKey) || strings.Contains(err.Error(), "GK_ACCESS_987") {
 		t.Fatalf("error leaked Garage credentials: %v", err)
+	}
+	if _, err := client.PutObject(context.Background(), "bkt", "key", "text/csv", bytes.NewReader([]byte("a,b")), 3); err == nil {
+		t.Fatal("expected PutObject error from 500 response")
+	} else if strings.Contains(err.Error(), secretKey) || strings.Contains(err.Error(), "GK_ACCESS_987") {
+		t.Fatalf("PutObject error leaked Garage credentials: %v", err)
+	}
+	if _, _, err := client.GetObject(context.Background(), "bkt", "key", 1024); err == nil {
+		t.Fatal("expected GetObject error from 500 response")
+	} else if strings.Contains(err.Error(), secretKey) || strings.Contains(err.Error(), "GK_ACCESS_987") {
+		t.Fatalf("GetObject error leaked Garage credentials: %v", err)
+	}
+	if err := client.DeleteObject(context.Background(), "bkt", "key"); err == nil {
+		t.Fatal("expected DeleteObject error from 500 response")
+	} else if strings.Contains(err.Error(), secretKey) || strings.Contains(err.Error(), "GK_ACCESS_987") {
+		t.Fatalf("DeleteObject error leaked Garage credentials: %v", err)
+	}
+}
+
+func TestGarageClientStreamingPutGetDeleteAndBounds(t *testing.T) {
+	srv, objects := newMockS3Server(t)
+
+	client, err := NewGarageClient(GarageConfig{
+		Endpoint:        srv.URL,
+		Region:          "garage",
+		AccessKeyID:     "GK_STREAM_ACCESS",
+		SecretAccessKey: "GK_STREAM_SECRET",
+		UsePathStyle:    true,
+	})
+	if err != nil {
+		t.Fatalf("NewGarageClient: %v", err)
+	}
+
+	ctx := context.Background()
+	const bucket = "magatzem-media"
+	const key = "workspaces/019b2b00-1111-7000-8000-000000000001/export_report/2026/12/019b2b00-3333-7000-8000-000000000003.csv"
+
+	// 1. PutObject works with both seekable and unseekable io.Reader.
+	payload := []byte("sku;name\nSKU-1;Guantes\n")
+	meta, err := client.PutObject(ctx, bucket, key, "text/csv; charset=utf-8", io.NopCloser(bytes.NewReader(payload)), int64(len(payload)))
+	if err != nil {
+		t.Fatalf("PutObject unseekable: %v", err)
+	}
+	if meta.ContentLength != int64(len(payload)) {
+		t.Fatalf("PutObject ContentLength = %d, want %d", meta.ContentLength, len(payload))
+	}
+
+	// 2. GetObject streams exact bytes within maxBytes.
+	rc, gotMeta, err := client.GetObject(ctx, bucket, key, 1024)
+	if err != nil {
+		t.Fatalf("GetObject: %v", err)
+	}
+	got, err := io.ReadAll(rc)
+	_ = rc.Close()
+	if err != nil {
+		t.Fatalf("ReadAll GetObject: %v", err)
+	}
+	if !bytes.Equal(got, payload) || gotMeta.ContentLength != int64(len(payload)) {
+		t.Fatalf("GetObject got=%q meta=%+v, want %q", string(got), gotMeta, string(payload))
+	}
+
+	// 3. GetObject enforces maxBytes cap cleanly.
+	if rc2, _, err := client.GetObject(ctx, bucket, key, 5); !errors.Is(err, ErrObjectTooLarge) {
+		if rc2 != nil {
+			_ = rc2.Close()
+		}
+		t.Fatalf("GetObject maxBytes=5 err = %v, want ErrObjectTooLarge", err)
+	}
+
+	// 4. DeleteObject removes object and is idempotent on missing object.
+	if err := client.DeleteObject(ctx, bucket, key); err != nil {
+		t.Fatalf("DeleteObject: %v", err)
+	}
+	if _, ok := objects.Load(bucket + "/" + key); ok {
+		t.Fatal("expected object deleted from mock S3")
+	}
+	if err := client.DeleteObject(ctx, bucket, key); err != nil {
+		t.Fatalf("idempotent DeleteObject on missing object failed: %v", err)
+	}
+	if _, _, err := client.GetObject(ctx, bucket, key, 1024); !errors.Is(err, ErrObjectNotFound) {
+		t.Fatalf("GetObject after DeleteObject err = %v, want ErrObjectNotFound", err)
 	}
 }
