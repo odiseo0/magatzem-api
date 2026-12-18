@@ -46,7 +46,7 @@ func (r *PostgresRepository) TouchIntegrationTokenLastUsed(ctx context.Context, 
 		    updated_at = GREATEST(updated_at, $2)
 		WHERE id = $1
 		  AND status = 'active'
-		  AND (last_used_at IS NULL OR last_used_at <= $2 - interval '1 minute')
+		  AND (last_used_at IS NULL OR last_used_at <= ($2::timestamptz - interval '1 minute'))
 	`, id, usedAt)
 	return err
 }
