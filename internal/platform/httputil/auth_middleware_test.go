@@ -34,12 +34,15 @@ func TestAuthMiddlewareRejectsMissingAndInvalidTokens(t *testing.T) {
 		},
 	}
 
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
 	h := httputil.Chain(
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		}),
 		httputil.RequestID,
-		httputil.Auth(auth),
+		httputil.Auth(auth, logger),
 	)
 
 	cases := []struct {
@@ -78,6 +81,14 @@ func TestAuthMiddlewareRejectsMissingAndInvalidTokens(t *testing.T) {
 				t.Fatalf("unexpected error envelope: %+v", env)
 			}
 		})
+	}
+
+	logged := logBuf.String()
+	if !strings.Contains(logged, "bearer authentication failed") || !strings.Contains(logged, "db unavailable") {
+		t.Fatalf("expected internal error to be logged with context, got: %s", logged)
+	}
+	if strings.Contains(logged, "boom") || strings.Contains(logged, "bad-jwt") {
+		t.Fatalf("raw bearer token leaked into logs: %s", logged)
 	}
 }
 
@@ -120,7 +131,7 @@ func TestAuthMiddlewareInjectsPrincipalAndNeverLogsTokens(t *testing.T) {
 		}),
 		httputil.RequestID,
 		httputil.StructuredLogger(logger),
-		httputil.Auth(auth),
+		httputil.Auth(auth, logger),
 	)
 
 	// 1. User JWT.
@@ -153,7 +164,7 @@ func TestAuthMiddlewareNilAuthenticatorReturns500(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 		}),
 		httputil.RequestID,
-		httputil.Auth(nil),
+		httputil.Auth(nil, nil),
 	)
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/protected", nil)

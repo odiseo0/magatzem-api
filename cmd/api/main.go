@@ -10,12 +10,16 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/odiseo0/magatzem-api/internal/audit/repository"
 	"github.com/odiseo0/magatzem-api/internal/auth/application"
 	authhttp "github.com/odiseo0/magatzem-api/internal/auth/http"
-	"github.com/odiseo0/magatzem-api/internal/auth/repository"
+	authrepo "github.com/odiseo0/magatzem-api/internal/auth/repository"
 	"github.com/odiseo0/magatzem-api/internal/platform/config"
 	"github.com/odiseo0/magatzem-api/internal/platform/db"
 	"github.com/odiseo0/magatzem-api/internal/platform/httputil"
+	wsapp "github.com/odiseo0/magatzem-api/internal/workspaces/application"
+	wshttp "github.com/odiseo0/magatzem-api/internal/workspaces/http"
+	wsrepo "github.com/odiseo0/magatzem-api/internal/workspaces/repository"
 )
 
 func main() {
@@ -42,8 +46,11 @@ func main() {
 	}
 	defer pool.Close()
 
-	authRepo := repository.NewPostgresRepository()
+	authRepo := authrepo.NewPostgresRepository()
 	authSvc := application.NewService(pool, authRepo, []byte(cfg.JWTSecret), cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
+	auditRepo := repository.NewPostgresRepository()
+	wsSvc := wsapp.NewService(pool, wsrepo.NewPostgresRepository(), auditRepo, authSvc)
+	authMw := httputil.Auth(authSvc, logger)
 
 	// Go 1.22+ method-prefixed routing via standard library ServeMux.
 	// Source: https://pkg.go.dev/net/http#ServeMux
@@ -58,6 +65,7 @@ func main() {
 		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	authhttp.NewHandler(authSvc, logger).RegisterRoutes(mux)
+	wshttp.NewHandler(wsSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
 
 	handler := httputil.Chain(
 		mux,

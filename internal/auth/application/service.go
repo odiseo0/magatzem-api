@@ -52,6 +52,11 @@ func (s *Service) WithClock(fn func() time.Time) {
 	}
 }
 
+// RevokeUserSessions revokes all active refresh tokens for userID inside the caller's transaction.
+func (s *Service) RevokeUserSessions(ctx context.Context, tx db.DBTX, userID uuid.UUID, revokedAt time.Time) error {
+	return s.repo.RevokeAllUserRefreshTokens(ctx, tx, userID, revokedAt.UTC())
+}
+
 // Login authenticates email+password and issues an access/refresh token pair.
 func (s *Service) Login(ctx context.Context, email, password string) (domain.TokenPair, error) {
 	cleanEmail := strings.TrimSpace(email)

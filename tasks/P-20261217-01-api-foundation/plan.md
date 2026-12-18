@@ -123,14 +123,14 @@ Phase 1E (Sync + Exportador contracts/api-v1):
 ### C03: Autenticación de usuarios e integraciones operativa
 - [x] Pruebas de login, refresh rotatorio, revocación y `401 UNAUTHORIZED` pasan en verde
 - [x] Los logs estructurados `slog` omiten secretos, contraseñas y tokens crudos
-- [ ] Revisión y aprobación del usuario
+- [x] Revisión y aprobación del usuario
 
-- [ ] T09: Implementar casos de uso de `workspaces` con registro en `audit_events`
-- [ ] T10: Implementar endpoints de `workspaces` con middleware `WorkspaceRBAC`
+- [x] T09: Implementar casos de uso de `workspaces` con registro en `audit_events`
+- [x] T10: Implementar endpoints de `workspaces` con middleware `WorkspaceRBAC`
 
 ### C04: Aislamiento multi-tenant y RBAC verificados
-- [ ] Pruebas negativas de acceso entre workspaces y permisos/scopes insuficientes devuelven `403 FORBIDDEN_PERMISSION`
-- [ ] Mutaciones *online-only* de permisos y tokens de integración exigen rol `owner` y auditan en `audit_events`
+- [x] Pruebas negativas de acceso entre workspaces y permisos/scopes insuficientes devuelven `403 FORBIDDEN_PERMISSION`
+- [x] Mutaciones *online-only* de permisos y tokens de integración exigen rol `owner` y auditan en `audit_events`
 - [ ] Revisión y aprobación del usuario
 
 ### Phase 1D: Vertical `inventory` (Catálogo, Kardex `FOR UPDATE` y FEFO)

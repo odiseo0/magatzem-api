@@ -253,25 +253,25 @@
 - [x] Focused and full tests pass (`go test ./...`)
 - [x] `cmd/api` builds cleanly and `go vet ./...` passes
 - [x] Login, refresh token rotation/revocation, and JWT/`integration_token` auth middleware work end-to-end
-- [ ] User review is complete
+- [x] User review is complete
 
 ---
 
 ## T09: Implementar casos de uso de `workspaces` con registro en `audit_events`
 
-**Status:** Todo
+**Status:** Done
 
 **Description:** Implementar el escritor transaccional `internal/audit/repository` sobre `audit_events` y el núcleo `internal/workspaces/{domain,repository,application}` para consultar el contexto del workspace activo, listar miembros, actualizar permisos granulares de miembros (*online-only*, solo `owner`), crear/listar/revocar `integration_tokens` (devolviendo el secreto una sola vez y guardando solo SHA-256) y proveer el verificador en vivo de permisos/scopes RBAC. Habilita `WorkspaceRBAC` y el aislamiento multi-tenant del resto de verticales.
 
 **Acceptance criteria:**
-- [ ] Actualizar permisos de un miembro ejecuta en una sola transacción `WithTx`, registra `audit_events`, impide degradar a un `owner` violando `ck_mag_members_owner_all` y emite entrada `audience = 'members'` en `sync_change_log`.
-- [ ] Crear un `integration_token` genera secreto criptográfico devuelto una sola vez, persiste solo `token_prefix` + `token_hash` SHA-256 y audita creación y revocación en `audit_events`.
-- [ ] El verificador RBAC valida en vivo `workspace_members` (`status = 'active'`) o `integration_tokens` (`workspace_id` coincidente y `scope` presente).
+- [x] Actualizar permisos de un miembro ejecuta en una sola transacción `WithTx`, registra `audit_events`, impide degradar a un `owner` violando `ck_mag_members_owner_all` y emite entrada `audience = 'members'` en `sync_change_log`.
+- [x] Crear un `integration_token` genera secreto criptográfico devuelto una sola vez, persiste solo `token_prefix` + `token_hash` SHA-256 y audita creación y revocación en `audit_events`.
+- [x] El verificador RBAC valida en vivo `workspace_members` (`status = 'active'`) o `integration_tokens` (`workspace_id` coincidente y `scope` presente).
 
 **Verification:**
-- [ ] Focused tests: `go test -v ./internal/workspaces/... ./internal/audit/...`
-- [ ] Build or broader check: `go vet ./...`
-- [ ] Manual check: revocar un permiso o token en BD y confirmar en test que la siguiente comprobación RBAC falla inmediatamente sin esperar expiración del JWT.
+- [x] Focused tests: `go test -v ./internal/workspaces/... ./internal/audit/...`
+- [x] Build or broader check: `go vet ./...`
+- [x] Manual check: revocar un permiso o token en BD y confirmar en test que la siguiente comprobación RBAC falla inmediatamente sin esperar expiración del JWT.
 
 **Dependencies:** T06, T08
 
@@ -288,19 +288,19 @@
 
 ## T10: Implementar endpoints de `workspaces` con middleware `WorkspaceRBAC`
 
-**Status:** Todo
+**Status:** Done
 
 **Description:** Implementar el middleware `WorkspaceRBAC` en `internal/platform/httputil` (validación obligatoria de `X-Workspace-Id` UUIDv7 y verificación en vivo de permisos/scopes) y los handlers HTTP de `internal/workspaces/http` (`GET /v1/workspaces/current`, `GET /v1/workspace/members`, `PUT /v1/workspace/members/{userId}/permissions`, `GET /v1/integration-tokens`, `POST /v1/integration-tokens`, `DELETE /v1/integration-tokens/{tokenId}`), cableándolos en `cmd/api/main.go`. Habilita la protección multi-tenant de `inventory` y `sync`.
 
 **Acceptance criteria:**
-- [ ] Toda ruta con ámbito de workspace exige `X-Workspace-Id` válido (`400 VALIDATION_ERROR` si falta/inválido) y responde `403 FORBIDDEN_PERMISSION` ante acceso entre workspaces o falta de permiso/scope.
-- [ ] Los endpoints de gestión de miembros e `integration_tokens` rechazan usuarios no-`owner` y tokens externos con `403 FORBIDDEN_PERMISSION`, y `GET /v1/integration-tokens` jamás expone secretos ni hashes.
-- [ ] `GET /v1/workspaces/current` devuelve `timeZone`, `defaultCurrency`, `role` y los 4 permisos vigentes en `camelCase`.
+- [x] Toda ruta con ámbito de workspace exige `X-Workspace-Id` válido (`400 VALIDATION_ERROR` si falta/inválido) y responde `403 FORBIDDEN_PERMISSION` ante acceso entre workspaces o falta de permiso/scope.
+- [x] Los endpoints de gestión de miembros e `integration_tokens` rechazan usuarios no-`owner` y tokens externos con `403 FORBIDDEN_PERMISSION`, y `GET /v1/integration-tokens` jamás expone secretos ni hashes.
+- [x] `GET /v1/workspaces/current` devuelve `timeZone`, `defaultCurrency`, `role` y los 4 permisos vigentes en `camelCase`.
 
 **Verification:**
-- [ ] Focused tests: `go test -v ./internal/workspaces/http/... ./internal/platform/httputil/...`
-- [ ] Build or broader check: `go vet ./...; go build ./cmd/api`
-- [ ] Manual check: ejecutar pruebas HTTP negativas cruzando `X-Workspace-Id` de otro workspace y con miembro sin `inventory_manage`, verificando `403 FORBIDDEN_PERMISSION`.
+- [x] Focused tests: `go test -v ./internal/workspaces/http/... ./internal/platform/httputil/...`
+- [x] Build or broader check: `go vet ./...; go build ./cmd/api`
+- [x] Manual check: ejecutar pruebas HTTP negativas cruzando `X-Workspace-Id` de otro workspace y con miembro sin `inventory_manage`, verificando `403 FORBIDDEN_PERMISSION`.
 
 **Dependencies:** T09
 
@@ -316,9 +316,9 @@
 ---
 
 ## C04: After T09-T10
-- [ ] Focused and full tests pass (`go test ./...`)
-- [ ] `cmd/api` builds and `go vet ./...` passes
-- [ ] Multi-tenant cross-workspace isolation and live RBAC permission/scope checks are verified
+- [x] Focused and full tests pass (`go test ./...`)
+- [x] `cmd/api` builds and `go vet ./...` passes
+- [x] Multi-tenant cross-workspace isolation and live RBAC permission/scope checks are verified
 - [ ] User review is complete
 
 ---

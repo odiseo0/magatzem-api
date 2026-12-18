@@ -3,6 +3,7 @@ package httputil
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -31,10 +32,15 @@ func PrincipalFromContext(ctx context.Context) (authdomain.Principal, bool) {
 }
 
 // Auth enforces Bearer token authentication (JWT or integration_token) without logging raw credentials.
-func Auth(authenticator TokenAuthenticator) func(http.Handler) http.Handler {
+func Auth(authenticator TokenAuthenticator, logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if authenticator == nil {
+				if logger != nil {
+					logger.Error("auth middleware misconfigured: nil authenticator",
+						slog.String("request_id", RequestIDFromContext(r.Context())),
+					)
+				}
 				WriteError(w, r, http.StatusInternalServerError, CodeInternalError, "Authentication service is unavailable.", nil)
 				return
 			}
@@ -49,6 +55,12 @@ func Auth(authenticator TokenAuthenticator) func(http.Handler) http.Handler {
 				if errors.Is(err, authdomain.ErrInvalidToken) || errors.Is(err, authdomain.ErrInvalidCredentials) {
 					writeUnauthorized(w, r, "Invalid or expired bearer token.")
 					return
+				}
+				if logger != nil {
+					logger.Error("bearer authentication failed",
+						slog.String("error", err.Error()),
+						slog.String("request_id", RequestIDFromContext(r.Context())),
+					)
 				}
 				WriteError(w, r, http.StatusInternalServerError, CodeInternalError, "Internal server error.", nil)
 				return
