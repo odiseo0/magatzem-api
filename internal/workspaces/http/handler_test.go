@@ -322,8 +322,8 @@ func TestWorkspacesHTTPEndpointsAndRBACIsolation(t *testing.T) {
 	}
 
 	delRec := doReq(http.MethodDelete, "/v1/integration-tokens/"+createdTok.ID.String(), ownerJWT, ws1.String(), "")
-	if delRec.Code != http.StatusNoContent {
-		t.Fatalf("DELETE /v1/integration-tokens status = %d, want 204", delRec.Code)
+	if delRec.Code != http.StatusNoContent || delRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("DELETE /v1/integration-tokens status=%d cache=%q, want 204 no-store", delRec.Code, delRec.Header().Get("Cache-Control"))
 	}
 
 	// Revoked integration token fails closed at Auth middleware (401 UNAUTHORIZED).

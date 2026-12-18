@@ -69,13 +69,16 @@ func (h *ItemHandler) listItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page, limit, err := parsePagination(r)
+	q, ok := httputil.ParseStrictQuery(w, r, "q", "category", "itemKind", "status", "locationId", "alertStatus", "page", "limit")
+	if !ok {
+		return
+	}
+	page, limit, err := parsePaginationQuery(q)
 	if err != nil {
 		writeMappedError(w, r, h.logger, err)
 		return
 	}
 
-	q := r.URL.Query()
 	in := application.ListItemsInput{
 		Query:    q.Get("q"),
 		Category: q.Get("category"),
@@ -134,7 +137,10 @@ func (h *ItemHandler) lookupItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	q := r.URL.Query()
+	q, ok := httputil.ParseStrictQuery(w, r, "barcode", "qrToken")
+	if !ok {
+		return
+	}
 	res, err := h.service.Lookup(r.Context(), principal, wsID, q.Get("barcode"), q.Get("qrToken"))
 	if err != nil {
 		writeMappedError(w, r, h.logger, err)
@@ -147,6 +153,9 @@ func (h *ItemHandler) getItemDetail(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
 	principal, wsID, ok := extractCaller(w, r, h.logger)
 	if !ok {
+		return
+	}
+	if _, ok := httputil.ParseStrictQuery(w, r); !ok {
 		return
 	}
 	itemID, err := parseUUIDv7Path(r.PathValue("itemId"), "itemId")

@@ -34,10 +34,13 @@ func clearConfigEnv(t *testing.T) {
 	t.Helper()
 	keys := []string{
 		"DATABASE_URL", "HTTP_ADDR",
-		"AUTHENTIK_ISSUER_URL", "AUTHENTIK_AUDIENCE", "AUTHENTIK_JWKS_URL", "AUTHENTIK_USERINFO_URL",
+		"AUTHENTIK_ISSUER_URL", "AUTHENTIK_AUDIENCE", "AUTHENTIK_CLIENT_ID", "AUTHENTIK_JWKS_URL", "AUTHENTIK_USERINFO_URL",
 		"AUTHENTIK_JWKS_CACHE_TTL", "AUTHENTIK_CLOCK_SKEW", "AUTHENTIK_HTTP_TIMEOUT",
 		"LOG_LEVEL", "HTTP_READ_HEADER_TIMEOUT", "HTTP_READ_TIMEOUT", "HTTP_WRITE_TIMEOUT",
 		"HTTP_IDLE_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT", "DB_MAX_CONNS", "DB_MIN_CONNS",
+		"GARAGE_ENDPOINT", "GARAGE_REGION", "GARAGE_BUCKET", "GARAGE_ACCESS_KEY_ID",
+		"GARAGE_SECRET_ACCESS_KEY", "GARAGE_USE_PATH_STYLE",
+		"GARAGE_PRESIGN_UPLOAD_TTL", "GARAGE_PRESIGN_DOWNLOAD_TTL",
 	}
 	for _, k := range keys {
 		prev, had := os.LookupEnv(k)
@@ -74,6 +77,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.AuthentikAudience != "magatzem-client" {
 		t.Fatalf("AuthentikAudience = %q", cfg.AuthentikAudience)
 	}
+	if cfg.AuthentikClientID != "magatzem-client" {
+		t.Fatalf("AuthentikClientID = %q, want fallback to AuthentikAudience", cfg.AuthentikClientID)
+	}
 	if cfg.AuthentikJWKSCacheTTL != 15*time.Minute {
 		t.Fatalf("AuthentikJWKSCacheTTL = %v, want 15m", cfg.AuthentikJWKSCacheTTL)
 	}
@@ -88,6 +94,12 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.DBMaxConns != 10 || cfg.DBMinConns != 1 {
 		t.Fatalf("pool = (%d,%d), want (10,1)", cfg.DBMaxConns, cfg.DBMinConns)
+	}
+	if cfg.Garage.Enabled {
+		t.Fatal("expected Garage.Enabled=false when GARAGE_* vars are unset")
+	}
+	if !cfg.Garage.UsePathStyle || cfg.Garage.Region != "garage" || cfg.Garage.PresignUploadTTL != 15*time.Minute {
+		t.Fatalf("unexpected default Garage config: %+v", cfg.Garage)
 	}
 }
 
@@ -112,6 +124,7 @@ func TestLoadOverridesAndDotEnvPrecedence(t *testing.T) {
 
 	// Process env must win over .env.
 	t.Setenv("HTTP_ADDR", "127.0.0.1:8181")
+	t.Setenv("AUTHENTIK_CLIENT_ID", "custom-pkce-client")
 	t.Setenv("DB_MAX_CONNS", "20")
 	t.Setenv("DB_MIN_CONNS", "2")
 
@@ -136,6 +149,9 @@ func TestLoadOverridesAndDotEnvPrecedence(t *testing.T) {
 	}
 	if cfg.HTTPAddr != "127.0.0.1:8181" {
 		t.Fatalf("HTTPAddr = %q, want process env override", cfg.HTTPAddr)
+	}
+	if cfg.AuthentikClientID != "custom-pkce-client" {
+		t.Fatalf("AuthentikClientID = %q, want custom-pkce-client", cfg.AuthentikClientID)
 	}
 	if cfg.LogLevel != slog.LevelDebug {
 		t.Fatalf("LogLevel = %v, want DEBUG", cfg.LogLevel)
@@ -223,6 +239,35 @@ func TestLoadValidationAndRedaction(t *testing.T) {
 	if strings.Contains(cfg.String(), "secret-db-pass") {
 		t.Fatalf("DatabaseURL leaked in String(): %s", cfg.String())
 	}
+
+	// Partial Garage config fails fast.
+	t.Setenv("GARAGE_ENDPOINT", "https://garage.example.com")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error when partial GARAGE_* vars are set")
+	}
+	t.Setenv("GARAGE_BUCKET", "magatzem-media")
+	t.Setenv("GARAGE_ACCESS_KEY_ID", "GK_SECRET_ACCESS_KEY_ID")
+	t.Setenv("GARAGE_SECRET_ACCESS_KEY", "super-secret-garage-key")
+	t.Setenv("GARAGE_USE_PATH_STYLE", "true")
+	cfgGarage, err := Load()
+	if err != nil {
+		t.Fatalf("Load() with Garage config failed: %v", err)
+	}
+	if !cfgGarage.Garage.Enabled || cfgGarage.Garage.Bucket != "magatzem-media" {
+		t.Fatalf("unexpected Garage config: %+v", cfgGarage.Garage)
+	}
+
+	var gBuf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&gBuf, nil)).Info("garage cfg", slog.Any("cfg", cfgGarage))
+	gLogged := gBuf.String()
+	for _, secret := range []string{"GK_SECRET_ACCESS_KEY_ID", "super-secret-garage-key"} {
+		if strings.Contains(gLogged, secret) {
+			t.Fatalf("Garage secret %q leaked in slog output: %s", secret, gLogged)
+		}
+		if strings.Contains(cfgGarage.String(), secret) || strings.Contains(cfgGarage.Garage.String(), secret) {
+			t.Fatalf("Garage secret %q leaked in String()", secret)
+		}
+	}
 }
 
 func TestLoadDatabaseFromRepoDotEnv(t *testing.T) {
@@ -260,5 +305,32 @@ func TestLoadDotEnvBOMAndNoProcessEnvMutation(t *testing.T) {
 	}
 	if _, ok := os.LookupEnv("AUTHENTIK_ISSUER_URL"); ok {
 		t.Fatal("Load() mutated os.Environ for AUTHENTIK_ISSUER_URL")
+	}
+}
+
+func TestValidateHTTPURLRejectsEmbeddedCredentials(t *testing.T) {
+	setIsolatedWorkdir(t)
+	clearConfigEnv(t)
+
+	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db")
+	t.Setenv("AUTHENTIK_ISSUER_URL", "https://user:secret@auth.example.com/application/o/magatzem/")
+	t.Setenv("AUTHENTIK_AUDIENCE", "magatzem-client")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for AUTHENTIK_ISSUER_URL with embedded userinfo")
+	}
+
+	t.Setenv("AUTHENTIK_ISSUER_URL", "https://auth.example.com/application/o/magatzem/")
+	t.Setenv("AUTHENTIK_JWKS_URL", "https://user:secret@auth.example.com/jwks/")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for AUTHENTIK_JWKS_URL with embedded userinfo")
+	}
+	t.Setenv("AUTHENTIK_JWKS_URL", "")
+
+	t.Setenv("GARAGE_ENDPOINT", "https://gk:secret@garage.example.com")
+	t.Setenv("GARAGE_BUCKET", "magatzem-media")
+	t.Setenv("GARAGE_ACCESS_KEY_ID", "GK_TEST")
+	t.Setenv("GARAGE_SECRET_ACCESS_KEY", "GS_TEST")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for GARAGE_ENDPOINT with embedded userinfo")
 	}
 }

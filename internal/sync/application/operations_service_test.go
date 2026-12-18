@@ -9,12 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	auditrepo "github.com/odiseo0/magatzem-api/internal/audit/repository"
 	authdomain "github.com/odiseo0/magatzem-api/internal/auth/domain"
 	invapp "github.com/odiseo0/magatzem-api/internal/inventory/application"
 	invdomain "github.com/odiseo0/magatzem-api/internal/inventory/domain"
 	invrepo "github.com/odiseo0/magatzem-api/internal/inventory/repository"
 	"github.com/odiseo0/magatzem-api/internal/platform/dbtest"
+	rfidapp "github.com/odiseo0/magatzem-api/internal/rfid/application"
+	rfidrepo "github.com/odiseo0/magatzem-api/internal/rfid/repository"
 	syncapp "github.com/odiseo0/magatzem-api/internal/sync/application"
 	syncdomain "github.com/odiseo0/magatzem-api/internal/sync/domain"
 	syncrepo "github.com/odiseo0/magatzem-api/internal/sync/repository"
@@ -855,5 +858,384 @@ func TestOperationsHardeningAndConcurrentSyncLog(t *testing.T) {
 	if preMidCount+len(postMidChanges.Changes) != len(allChanges.Changes) {
 		t.Fatalf("snapshot/changes split lost or duplicated deltas: pre=%d post=%d total=%d midCursor=%d",
 			preMidCount, len(postMidChanges.Changes), len(allChanges.Changes), midSnap.Cursor)
+	}
+}
+
+func TestOperationsAllPhase2ActionsAndRBAC(t *testing.T) {
+	pool, ctx := dbtest.OpenEphemeralDB(t, 12)
+	auditRepo := auditrepo.NewPostgresRepository()
+	wsSvc := wsapp.NewService(pool, wsrepo.NewPostgresRepository(), auditRepo)
+	irepo := invrepo.NewPostgresRepository()
+	locSvc := invapp.NewLocationService(pool, irepo, auditRepo, wsSvc)
+	supSvc := invapp.NewSupplierService(pool, irepo, auditRepo, wsSvc)
+	itemSvc := invapp.NewItemService(pool, irepo, auditRepo, wsSvc)
+	movSvc := invapp.NewMovementService(pool, irepo, auditRepo, wsSvc)
+	tplSvc := invapp.NewAlertTemplateService(pool, irepo, auditRepo, wsSvc)
+	incSvc := invapp.NewIncidentService(pool, irepo, auditRepo, wsSvc)
+	ccSvc := invapp.NewCycleCountService(pool, irepo, movSvc, auditRepo, wsSvc)
+	restockSvc := invapp.NewRestockService(pool, irepo, movSvc, incSvc, auditRepo, wsSvc)
+	rfidSvc := rfidapp.NewService(pool, rfidrepo.NewPostgresRepository(), auditRepo, wsSvc)
+
+	srepo := syncrepo.NewPostgresRepository()
+	opsSvc := syncapp.NewOperationsService(pool, srepo, wsSvc, locSvc, supSvc, itemSvc, movSvc)
+	opsSvc.WithPhase2Mutators(tplSvc, ccSvc, incSvc, restockSvc, rfidSvc)
+
+	fixedNow := time.Date(2026, 12, 18, 15, 0, 0, 0, time.UTC)
+	for _, setClk := range []func(func() time.Time){
+		locSvc.WithClock, supSvc.WithClock, itemSvc.WithClock, movSvc.WithClock,
+		tplSvc.WithClock, incSvc.WithClock, ccSvc.WithClock, restockSvc.WithClock, rfidSvc.WithClock, opsSvc.WithClock,
+	} {
+		setClk(func() time.Time { return fixedNow })
+	}
+
+	ownerID := mustV7(t)
+	wsID := mustV7(t)
+	if _, err := pool.Exec(ctx, `INSERT INTO magatzem.users (id, email, full_name) VALUES ($1, 'p2-owner@magatzem.test', 'P2 Owner')`, ownerID); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO magatzem.workspaces (id, name, time_zone, default_currency) VALUES ($1, 'P2 Sync WS', 'UTC', 'USD')`, wsID); err != nil {
+		t.Fatalf("seed ws: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.workspace_members
+			(id, workspace_id, user_id, role, inventory_read, inventory_use, inventory_manage, analytics_read)
+		VALUES ($1, $2, $3, 'owner', 'granted', 'granted', 'granted', 'granted')
+	`, mustV7(t), wsID, ownerID); err != nil {
+		t.Fatalf("seed member: %v", err)
+	}
+	owner := authdomain.Principal{Kind: authdomain.PrincipalUser, UserID: ownerID}
+	createdTok, err := wsSvc.CreateIntegrationToken(ctx, owner, wsID, "bot", []string{
+		wsdomain.ScopeInventoryRead, wsdomain.ScopeInventoryUse, wsdomain.ScopeInventoryManage,
+	}, nil)
+	if err != nil {
+		t.Fatalf("CreateIntegrationToken: %v", err)
+	}
+	itPrincipal := authdomain.Principal{
+		Kind:               authdomain.PrincipalIntegrationToken,
+		IntegrationTokenID: createdTok.ID,
+		WorkspaceID:        wsID,
+		Scopes:             createdTok.Scopes,
+	}
+
+	loc, err := locSvc.Create(ctx, owner, wsID, invapp.CreateLocationInput{Name: "Zone P2", Code: "Z-P2", LocationType: invdomain.LocationTypeZone})
+	if err != nil {
+		t.Fatalf("create loc: %v", err)
+	}
+	sup, err := supSvc.Create(ctx, owner, wsID, invapp.CreateSupplierInput{Name: "Prov P2"})
+	if err != nil {
+		t.Fatalf("create sup: %v", err)
+	}
+	consItem, err := itemSvc.Create(ctx, owner, wsID, invapp.CreateItemInput{
+		Name: "Hammer", ItemKind: invdomain.ItemKindConsumable, Category: "Tools", BaseUnit: invdomain.BaseUnitUnit, DefaultLocationID: &loc.ID,
+	})
+	if err != nil {
+		t.Fatalf("create consItem: %v", err)
+	}
+	expItem, err := itemSvc.Create(ctx, owner, wsID, invapp.CreateItemInput{
+		Name: "Drops", ItemKind: invdomain.ItemKindExpirableConsumable, Category: "Pharma", BaseUnit: invdomain.BaseUnitBottle, DefaultLocationID: &loc.ID,
+	})
+	if err != nil {
+		t.Fatalf("create expItem: %v", err)
+	}
+
+	tagID := mustV7(t)
+	incID := mustV7(t)
+	ccGoodID := mustV7(t)
+	ccBadID := mustV7(t)
+	orderID := mustV7(t)
+	orderItemID := mustV7(t)
+
+	// 1. All 9 Phase 2 sync actions in one ordered batch (with negative & conflict cases inline).
+	batchRes, err := opsSvc.Process(ctx, owner, wsID, syncapp.ProcessOperationsInput{
+		DeviceID: "dev_phase2",
+		Operations: []syncdomain.OperationEnvelope{
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionApplyStarterTemplate,
+				Payload:     mustJSON(t, map[string]any{"profile": "hardware_store"}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionRegisterRfidTag,
+				Payload: mustJSON(t, map[string]any{
+					"id": tagID, "epc": "E280P20001", "tagType": "uhf", "targetType": "item_unit", "itemId": consItem.ID,
+				}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionUpdateRfidTag,
+				Payload: mustJSON(t, map[string]any{
+					"tagId": tagID, "expectedVersion": 1, "status": "detached",
+				}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionUpdateRfidTag, // Stale expectedVersion -> VERSION_CONFLICT
+				Payload: mustJSON(t, map[string]any{
+					"tagId": tagID, "expectedVersion": 1, "status": "lost",
+				}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionRegisterRfidTag, // Duplicate EPC -> DUPLICATE_EPC
+				Payload: mustJSON(t, map[string]any{
+					"epc": "e280p20001", "tagType": "uhf", "targetType": "item_unit", "itemId": consItem.ID,
+				}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionCreateIncident,
+				Payload: mustJSON(t, map[string]any{
+					"id": incID, "incidentType": "damaged", "itemId": consItem.ID, "locationId": loc.ID, "notes": "Box crushed",
+				}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionResolveIncident,
+				Payload: mustJSON(t, map[string]any{
+					"incidentId": incID, "status": "resolved", "notes": "Replaced",
+				}),
+			},
+		{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionSubmitCycleCount,
+				Payload: mustJSON(t, map[string]any{
+					"cycleCountId": ccGoodID, "locationId": loc.ID,
+					"lines": []map[string]any{{"itemId": consItem.ID, "locationId": loc.ID, "countedQty": 4, "captureMethod": "manual"}},
+				}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionSubmitCycleCount, // Positive expirable delta without batch -> BATCH_REQUIRED_FOR_POSITIVE_ADJUSTMENT
+				Payload: mustJSON(t, map[string]any{
+					"cycleCountId": ccBadID, "locationId": loc.ID,
+					"lines": []map[string]any{{"itemId": expItem.ID, "locationId": loc.ID, "countedQty": 2, "captureMethod": "manual"}},
+				}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionUpsertRestockOrder,
+				Payload: mustJSON(t, map[string]any{
+					"orderId": orderID, "supplierId": sup.ID, "blindReceiving": true,
+					"items": []map[string]any{{"id": orderItemID, "itemId": consItem.ID, "destinationLocationId": loc.ID, "requestedQty": 10}},
+				}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionSendRestockOrder,
+				Payload: mustJSON(t, map[string]any{
+					"orderId": orderID, "expectedVersion": 1,
+				}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionReceiveRestockOrder,
+				Payload: mustJSON(t, map[string]any{
+					"orderId": orderID, "expectedVersion": 2,
+					"lines": []map[string]any{{"orderItemId": orderItemID, "countedQty": 7, "captureMethod": "manual"}},
+				}),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Phase 2 batch Process: %v", err)
+	}
+	wantStatuses := []struct {
+		status syncdomain.ReceiptStatus
+		code   string
+	}{
+		{syncdomain.ReceiptApplied, ""},
+		{syncdomain.ReceiptApplied, ""},
+		{syncdomain.ReceiptApplied, ""},
+		{syncdomain.ReceiptConflict, "VERSION_CONFLICT"},
+		{syncdomain.ReceiptRejected, "DUPLICATE_EPC"},
+		{syncdomain.ReceiptApplied, ""},
+		{syncdomain.ReceiptApplied, ""},
+		{syncdomain.ReceiptApplied, ""},
+		{syncdomain.ReceiptRejected, "BATCH_REQUIRED_FOR_POSITIVE_ADJUSTMENT"},
+		{syncdomain.ReceiptApplied, ""},
+		{syncdomain.ReceiptApplied, ""},
+		{syncdomain.ReceiptApplied, ""},
+	}
+	if len(batchRes.Results) != len(wantStatuses) {
+		t.Fatalf("results len=%d, want %d", len(batchRes.Results), len(wantStatuses))
+	}
+	for i, w := range wantStatuses {
+		got := batchRes.Results[i]
+		if got.Status != w.status {
+			t.Fatalf("op[%d] status=%s (code=%v msg=%q), want %s", i, got.Status, got.ErrorCode, got.Message, w.status)
+		}
+		if w.code != "" && (got.ErrorCode == nil || *got.ErrorCode != w.code) {
+			t.Fatalf("op[%d] errorCode=%v, want %s", i, got.ErrorCode, w.code)
+		}
+	}
+
+	// 2. Human-only actions reject integration tokens with FORBIDDEN_PERMISSION.
+	itRes, err := opsSvc.Process(ctx, itPrincipal, wsID, syncapp.ProcessOperationsInput{
+		DeviceID: "bot_1",
+		Operations: []syncdomain.OperationEnvelope{
+			{OperationID: mustV7(t), Action: syncdomain.ActionSubmitCycleCount, Payload: json.RawMessage(`{"cycleCountId":"` + uuid.Must(uuid.NewV7()).String() + `","lines":[]}`)},
+			{OperationID: mustV7(t), Action: syncdomain.ActionUpsertRestockOrder, Payload: json.RawMessage(`{"orderId":"` + uuid.Must(uuid.NewV7()).String() + `","items":[]}`)},
+			{OperationID: mustV7(t), Action: syncdomain.ActionSendRestockOrder, Payload: json.RawMessage(`{"orderId":"` + orderID.String() + `"}`)},
+			{OperationID: mustV7(t), Action: syncdomain.ActionReceiveRestockOrder, Payload: json.RawMessage(`{"orderId":"` + orderID.String() + `","lines":[]}`)},
+		},
+	})
+	if err != nil {
+		t.Fatalf("integration token batch: %v", err)
+	}
+	for i, r := range itRes.Results {
+		if r.Status != syncdomain.ReceiptRejected || r.ErrorCode == nil || *r.ErrorCode != "FORBIDDEN_PERMISSION" {
+			t.Fatalf("human-only op[%d] allowed integration token: %+v", i, r)
+		}
+	}
+
+	// 3. C06 regressions: no-op ApplyStarterTemplate omits Cursor=0, missing countedQty rejects,
+	//    and UpsertRestockOrder cancels a sent order without wiping supplierId/notes.
+	cancelOrderID := mustV7(t)
+	regRes, err := opsSvc.Process(ctx, owner, wsID, syncapp.ProcessOperationsInput{
+		DeviceID: "dev_phase2",
+		Operations: []syncdomain.OperationEnvelope{
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionApplyStarterTemplate,
+				Payload:     mustJSON(t, map[string]any{"profile": "hardware_store"}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionSubmitCycleCount,
+				Payload:     mustJSON(t, map[string]any{"cycleCountId": mustV7(t), "lines": []map[string]any{{"itemId": consItem.ID, "locationId": loc.ID}}}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionUpsertRestockOrder,
+				Payload: mustJSON(t, map[string]any{
+					"orderId": cancelOrderID, "supplierId": sup.ID, "notes": "Keep this note",
+					"items": []map[string]any{{"itemId": consItem.ID, "destinationLocationId": loc.ID, "requestedQty": 3}},
+				}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionSendRestockOrder,
+				Payload:     mustJSON(t, map[string]any{"orderId": cancelOrderID, "expectedVersion": 1}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionUpsertRestockOrder,
+				Payload:     mustJSON(t, map[string]any{"orderId": cancelOrderID, "expectedVersion": 2, "status": "cancelled"}),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("C06 regression batch: %v", err)
+	}
+	if regRes.Results[0].Status != syncdomain.ReceiptApplied || regRes.Results[0].Cursor != nil {
+		t.Fatalf("idempotent ApplyStarterTemplate must have applied & Cursor=nil, got %+v", regRes.Results[0])
+	}
+	if regRes.Results[1].Status != syncdomain.ReceiptRejected || regRes.Results[1].Details["field"] != "lines.countedQty" {
+		t.Fatalf("missing countedQty must reject lines.countedQty, got %+v", regRes.Results[1])
+	}
+	if regRes.Results[4].Status != syncdomain.ReceiptApplied {
+		t.Fatalf("cancelling sent order via UpsertRestockOrder failed: %+v", regRes.Results[4])
+	}
+	var keptSupplier *uuid.UUID
+	var keptNotes *string
+	if err := pool.QueryRow(ctx, `SELECT supplier_id, notes FROM magatzem.restock_orders WHERE workspace_id = $1 AND id = $2`, wsID, cancelOrderID).Scan(&keptSupplier, &keptNotes); err != nil {
+		t.Fatalf("read cancelled restock order: %v", err)
+	}
+	if keptSupplier == nil || *keptSupplier != sup.ID || keptNotes == nil || *keptNotes != "Keep this note" {
+		t.Fatalf("UpsertRestockOrder wiped supplier/notes: supplier=%v notes=%v", keptSupplier, keptNotes)
+	}
+
+	// 4. Null rejection on UpdateRfidTag and bidirectional REST <-> Sync idempotency on SubmitCycleCount.
+	ccRestID := mustV7(t)
+	ccRestOpID := mustV7(t)
+	if _, err := ccSvc.Start(ctx, owner, wsID, invapp.StartCycleCountInput{ID: &ccRestID, LocationID: &loc.ID}); err != nil {
+		t.Fatalf("start REST cycle count: %v", err)
+	}
+	ccRestRes, err := ccSvc.Submit(ctx, owner, wsID, ccRestID, invapp.SubmitCycleCountInput{
+		OperationID: &ccRestOpID,
+		Lines: []invapp.CycleCountLineInput{
+			{ItemID: consItem.ID, LocationID: &loc.ID, CountedQty: 4, CaptureMethod: invdomain.CaptureMethodManual},
+		},
+	})
+	if err != nil {
+		t.Fatalf("submit REST cycle count: %v", err)
+	}
+	if ccRestRes.IdempotentReplay {
+		t.Fatal("initial REST cycle count submit should not be flagged as replay")
+	}
+
+	crossRes, err := opsSvc.Process(ctx, owner, wsID, syncapp.ProcessOperationsInput{
+		DeviceID: "dev_cross",
+		Operations: []syncdomain.OperationEnvelope{
+			{
+				OperationID: ccRestOpID,
+				Action:      syncdomain.ActionSubmitCycleCount,
+				Payload: mustJSON(t, map[string]any{
+					"cycleCountId": ccRestID,
+					"lines":        []map[string]any{{"itemId": consItem.ID, "locationId": loc.ID, "countedQty": 4, "captureMethod": "manual"}},
+				}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionUpdateRfidTag,
+				Payload:     mustJSON(t, map[string]any{"tagId": tagID, "expectedVersion": 2, "epc": nil}),
+			},
+			{
+				OperationID: batchRes.Results[7].OperationID, // Sync SubmitCycleCount with mismatched abcScope -> rejected!
+				Action:      syncdomain.ActionSubmitCycleCount,
+				Payload: mustJSON(t, map[string]any{
+					"cycleCountId": ccGoodID, "locationId": loc.ID, "abcScope": "B",
+					"lines": []map[string]any{{"itemId": consItem.ID, "locationId": loc.ID, "countedQty": 4, "captureMethod": "manual"}},
+				}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionUpsertRestockOrder,
+				Payload:     mustJSON(t, map[string]any{"orderId": orderID, "expectedVersion": 3, "blindReceiving": nil}),
+			},
+			{
+				OperationID: mustV7(t),
+				Action:      syncdomain.ActionUpsertRestockOrder,
+				Payload: mustJSON(t, map[string]any{
+					"orderId": mustV7(t), "expectedVersion": 2,
+					"items": []map[string]any{{"itemId": consItem.ID, "destinationLocationId": loc.ID, "requestedQty": 1}},
+				}),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("cross-replay & null rfid batch: %v", err)
+	}
+	if crossRes.Results[0].Status != syncdomain.ReceiptApplied {
+		t.Fatalf("REST->Sync SubmitCycleCount replay expected applied, got %+v", crossRes.Results[0])
+	}
+	if crossRes.Results[1].Status != syncdomain.ReceiptRejected || crossRes.Results[1].Details["field"] != "epc" {
+		t.Fatalf("UpdateRfidTag null epc expected rejected field=epc, got %+v", crossRes.Results[1])
+	}
+	if crossRes.Results[2].Status != syncdomain.ReceiptRejected || crossRes.Results[2].Details["field"] != "operationId" {
+		t.Fatalf("mismatched abcScope SubmitCycleCount replay expected rejected field=operationId, got %+v", crossRes.Results[2])
+	}
+	if crossRes.Results[3].Status != syncdomain.ReceiptRejected || crossRes.Results[3].Details["field"] != "blindReceiving" {
+		t.Fatalf("UpsertRestockOrder null blindReceiving expected rejected field=blindReceiving, got %+v", crossRes.Results[3])
+	}
+	if crossRes.Results[4].Status != syncdomain.ReceiptRejected || crossRes.Results[4].ErrorCode == nil || *crossRes.Results[4].ErrorCode != "NOT_FOUND" {
+		t.Fatalf("UpsertRestockOrder non-existent expectedVersion expected NOT_FOUND, got %+v", crossRes.Results[4])
+	}
+
+	// Sync -> REST replay for the ReceiveRestockOrder operation executed in step 1 above.
+	syncRecvOpID := batchRes.Results[len(batchRes.Results)-1].OperationID
+	restRecvReplay, err := restockSvc.Receive(ctx, owner, wsID, orderID, invapp.ReceiveRestockOrderInput{
+		ExpectedVersion: &[]int{2}[0],
+		OperationID:     &syncRecvOpID,
+		Lines: []invapp.ReceiveRestockLineInput{
+			{OrderItemID: &orderItemID, CountedQty: &[]int{7}[0], CaptureMethod: invdomain.CaptureMethodManual},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Sync->REST ReceiveRestockOrder replay: %v", err)
+	}
+	if !restRecvReplay.IdempotentReplay {
+		t.Fatalf("expected IdempotentReplay=true when replaying Sync ReceiveRestockOrder over REST")
 	}
 }

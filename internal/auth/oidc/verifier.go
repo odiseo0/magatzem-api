@@ -258,12 +258,14 @@ verified:
 	if fullName == "" {
 		fullName = strings.TrimSpace(raw.PreferredUsername)
 	}
+	expTime := time.Unix(int64(*raw.Exp), 0).UTC()
 	return domain.NormalizeVerifiedTokenClaims(domain.OIDCClaims{
 		Issuer:        raw.Iss,
 		Subject:       raw.Sub,
 		Email:         raw.Email,
 		EmailVerified: raw.EmailVerified,
 		FullName:      fullName,
+		ExpiresAt:     &expTime,
 	})
 }
 

@@ -126,6 +126,56 @@ func (r *PostgresRepository) LockLocationsForShare(
 	return out, nil
 }
 
+// LockItemsForShare locks and returns items in deterministic ascending UUID order (FOR SHARE).
+// Source: https://www.postgresql.org/docs/16/explicit-locking.html#LOCKING-ROWS
+func (r *PostgresRepository) LockItemsForShare(
+	ctx context.Context,
+	q db.DBTX,
+	workspaceID uuid.UUID,
+	itemIDs []uuid.UUID,
+) (map[uuid.UUID]domain.Item, error) {
+	seen := make(map[uuid.UUID]struct{}, len(itemIDs))
+	sorted := make([]uuid.UUID, 0, len(itemIDs))
+	for _, id := range itemIDs {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		sorted = append(sorted, id)
+	}
+	slices.SortFunc(sorted, func(a, b uuid.UUID) int {
+		return bytes.Compare(a[:], b[:])
+	})
+	if len(sorted) == 0 {
+		return map[uuid.UUID]domain.Item{}, nil
+	}
+
+	rows, err := q.Query(ctx, `
+		SELECT `+itemColumnsPlain+`
+		FROM magatzem.items
+		WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+		ORDER BY id ASC
+		FOR SHARE
+	`, workspaceID, sorted)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[uuid.UUID]domain.Item, len(sorted))
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[it.ID] = it
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GetRFIDTagBinding locks and returns RFID tag binding details within workspaceID.
 func (r *PostgresRepository) GetRFIDTagBinding(
 	ctx context.Context,

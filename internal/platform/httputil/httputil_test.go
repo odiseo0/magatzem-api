@@ -232,3 +232,41 @@ func TestRecoverPanicEdgeCasesAndResponseControllerUnwrap(t *testing.T) {
 		t.Fatalf("expected flushed=true and body=flushed, got flushed=%v body=%q", flushRec.Flushed, flushRec.Body.String())
 	}
 }
+
+func TestSingleHeaderAndParseStrictQueryHardening(t *testing.T) {
+	reqMissing := httptest.NewRequest(http.MethodGet, "/v1/items", nil)
+	if v, present, dup := httputil.SingleHeader(reqMissing, "Idempotency-Key"); v != "" || present || dup {
+		t.Fatalf("missing SingleHeader = (%q, %v, %v), want empty/false/false", v, present, dup)
+	}
+	reqOne := httptest.NewRequest(http.MethodGet, "/v1/items", nil)
+	reqOne.Header.Add("Idempotency-Key", "abc")
+	if v, present, dup := httputil.SingleHeader(reqOne, "Idempotency-Key"); v != "abc" || !present || dup {
+		t.Fatalf("single SingleHeader = (%q, %v, %v), want abc/true/false", v, present, dup)
+	}
+	reqDup := httptest.NewRequest(http.MethodGet, "/v1/items", nil)
+	reqDup.Header.Add("Idempotency-Key", "abc")
+	reqDup.Header.Add("Idempotency-Key", "def")
+	if _, present, dup := httputil.SingleHeader(reqDup, "Idempotency-Key"); !present || !dup {
+		t.Fatalf("duplicate SingleHeader = (present=%v, dup=%v), want true/true", present, dup)
+	}
+
+	// ParseStrictQuery rejects duplicate allowed key with 400 VALIDATION_ERROR.
+	dupReq := httptest.NewRequest(http.MethodGet, "/v1/items?page=1&page=2", nil)
+	dupRec := httptest.NewRecorder()
+	if _, ok := httputil.ParseStrictQuery(dupRec, dupReq, "page", "limit"); ok || dupRec.Code != http.StatusBadRequest {
+		t.Fatalf("duplicate query got ok=%v status=%d, want false/400", ok, dupRec.Code)
+	}
+	if !strings.Contains(dupRec.Body.String(), "Duplicate query parameter: page.") {
+		t.Fatalf("expected duplicate query error, got: %s", dupRec.Body.String())
+	}
+
+	// Deterministic sorted unknown-key reporting: "alpha" precedes "zeta".
+	unkReq := httptest.NewRequest(http.MethodGet, "/v1/items?zeta=1&alpha=2", nil)
+	unkRec := httptest.NewRecorder()
+	if _, ok := httputil.ParseStrictQuery(unkRec, unkReq, "page"); ok || unkRec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown query got ok=%v status=%d, want false/400", ok, unkRec.Code)
+	}
+	if !strings.Contains(unkRec.Body.String(), "Unsupported query parameter: alpha.") {
+		t.Fatalf("expected deterministic sorted unknown key error (alpha), got: %s", unkRec.Body.String())
+	}
+}

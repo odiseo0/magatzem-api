@@ -1,7 +1,9 @@
 package synchttp_test
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -12,6 +14,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -152,15 +156,27 @@ func TestSyncHTTPEndpointsAndCrossReplay(t *testing.T) {
 	supSvc := invapp.NewSupplierService(pool, irepo, auditRepo, wsSvc)
 	itemSvc := invapp.NewItemService(pool, irepo, auditRepo, wsSvc)
 	movSvc := invapp.NewMovementService(pool, irepo, auditRepo, wsSvc)
+	alertTplSvc := invapp.NewAlertTemplateService(pool, irepo, auditRepo, wsSvc)
 	srepo := syncrepo.NewPostgresRepository()
 	syncReadSvc := syncapp.NewReadService(pool, srepo, wsSvc)
 	syncOpsSvc := syncapp.NewOperationsService(pool, srepo, wsSvc, locSvc, supSvc, itemSvc, movSvc)
+	syncConflictSvc := syncapp.NewConflictService(pool, srepo, auditRepo, wsSvc)
 
+	shutdownCh := make(chan struct{})
+	var sseNow atomic.Pointer[time.Time]
+	initialNow := now
+	sseNow.Store(&initialNow)
 	logger := slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil))
 	authMw := httputil.Auth(authSvc, logger)
 	mux := http.NewServeMux()
 	invhttp.NewMovementHandler(movSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
-	synchttp.NewHandler(syncReadSvc, syncOpsSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	invhttp.NewAlertTemplateHandler(alertTplSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	synchttp.NewHandler(syncReadSvc, syncOpsSvc, authMw, wsSvc, logger).
+		WithConflictService(syncConflictSvc).
+		WithStreamIntervals(50*time.Millisecond, 2*time.Second).
+		WithShutdownSignal(shutdownCh).
+		WithClock(func() time.Time { return *sseNow.Load() }).
+		RegisterRoutes(mux)
 	apiSrv := httptest.NewServer(httputil.Chain(mux, httputil.RequestID, httputil.RecoverPanic(logger)))
 	t.Cleanup(apiSrv.Close)
 
@@ -354,5 +370,314 @@ func TestSyncHTTPEndpointsAndCrossReplay(t *testing.T) {
 	})
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("inventory:read token POST /v1/sync/operations status=%d, want 403", resp.StatusCode)
+	}
+
+	// 7. Escalated conflict resolution & GET /v1/alerts/summary pendingReviewCount (2 -> 1 -> 0).
+	resp, body = doJSONReq(t, http.MethodGet, apiSrv.URL+"/v1/alerts/summary", readerJWT, wsID.String(), nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("alerts summary before resolve status=%d body=%s", resp.StatusCode, body)
+	}
+	var sumBefore domain.AlertsSummary
+	if err := json.Unmarshal(body, &sumBefore); err != nil {
+		t.Fatalf("decode alerts summary: %v", err)
+	}
+	if sumBefore.PendingReviewCount != 2 {
+		t.Fatalf("pendingReviewCount before resolve=%d, want 2", sumBefore.PendingReviewCount)
+	}
+
+	// Human-only guard rejects integration token even with inventory:manage scope.
+	mgrTok, err := wsSvc.CreateIntegrationToken(ctx, ownerP, wsID, "BotMgr", []string{wsdomain.ScopeInventoryManage}, nil)
+	if err != nil {
+		t.Fatalf("create mgr token: %v", err)
+	}
+	resp, _ = doJSONReq(t, http.MethodPost, apiSrv.URL+"/v1/sync/conflicts/"+opFailOut.String()+"/resolve", mgrTok.Token, wsID.String(), map[string]any{"resolution": "discard"})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("integration token resolve conflict status=%d, want 403", resp.StatusCode)
+	}
+
+	// Applied operation cannot be resolved as a conflict -> 422.
+	resp, _ = doJSONReq(t, http.MethodPost, apiSrv.URL+"/v1/sync/conflicts/"+opIn.String()+"/resolve", ownerJWT, wsID.String(), map[string]any{"resolution": "discard"})
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("applied op resolve conflict status=%d, want 422", resp.StatusCode)
+	}
+
+	// Resolve opFailOut (discard -> pendingReviewCount=1), replay identically, then conflict on changed resolution (409).
+	resolvePayload := map[string]any{"resolution": "discard", "note": "Verified shelf empty"}
+	resp, body = doJSONReq(t, http.MethodPost, apiSrv.URL+"/v1/sync/conflicts/"+opFailOut.String()+"/resolve", ownerJWT, wsID.String(), resolvePayload)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("resolve conflict status=%d body=%s", resp.StatusCode, body)
+	}
+	var resResolve syncdomain.ResolveConflictResult
+	if err := json.Unmarshal(body, &resResolve); err != nil {
+		t.Fatalf("decode resolve conflict: %v", err)
+	}
+	if resResolve.PendingReviewCount != 1 || resResolve.ResolutionKind != syncdomain.ResolutionDiscard {
+		t.Fatalf("unexpected resolve result: %+v", resResolve)
+	}
+
+	resp, _ = doJSONReq(t, http.MethodPost, apiSrv.URL+"/v1/sync/conflicts/"+opFailOut.String()+"/resolve", ownerJWT, wsID.String(), resolvePayload)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Idempotent-Replayed") != "true" {
+		t.Fatalf("replay resolve status=%d header=%q", resp.StatusCode, resp.Header.Get("Idempotent-Replayed"))
+	}
+	resp, _ = doJSONReq(t, http.MethodPost, apiSrv.URL+"/v1/sync/conflicts/"+opFailOut.String()+"/resolve", ownerJWT, wsID.String(), map[string]any{"resolution": "retry"})
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("conflicting re-resolve status=%d, want 409", resp.StatusCode)
+	}
+
+	// Resolve opOnline -> pendingReviewCount drops to 0.
+	resp, body = doJSONReq(t, http.MethodPost, apiSrv.URL+"/v1/sync/conflicts/"+opOnline.String()+"/resolve", ownerJWT, wsID.String(), map[string]any{"resolution": "discard"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("resolve second receipt status=%d body=%s", resp.StatusCode, body)
+	}
+	resp, body = doJSONReq(t, http.MethodGet, apiSrv.URL+"/v1/alerts/summary", readerJWT, wsID.String(), nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("alerts summary after resolve status=%d", resp.StatusCode)
+	}
+	var sumAfter domain.AlertsSummary
+	if err := json.Unmarshal(body, &sumAfter); err != nil {
+		t.Fatalf("decode alerts summary after: %v", err)
+	}
+	if sumAfter.PendingReviewCount != 0 {
+		t.Fatalf("pendingReviewCount after resolving both=%d, want 0", sumAfter.PendingReviewCount)
+	}
+
+	// 8. SSE GET /v1/sync/stream: invalid Last-Event-ID -> 400, live sync_changed delivery + Last-Event-ID catch-up.
+	respBadSSE, _ := doJSONReq(t, http.MethodGet, apiSrv.URL+"/v1/sync/stream?cursor=-5", readerJWT, wsID.String(), nil)
+	if respBadSSE.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad cursor SSE status=%d, want 400", respBadSSE.StatusCode)
+	}
+
+	sseCtx, cancelSSE := context.WithTimeout(ctx, 15*time.Second)
+	defer cancelSSE()
+	sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet, apiSrv.URL+"/v1/sync/stream", nil)
+	if err != nil {
+		t.Fatalf("sse NewRequest: %v", err)
+	}
+	sseReq.Header.Set("Authorization", "Bearer "+readerJWT)
+	sseReq.Header.Set("X-Workspace-Id", wsID.String())
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatalf("sse Do: %v", err)
+	}
+	defer sseResp.Body.Close()
+	if sseResp.StatusCode != http.StatusOK || !strings.HasPrefix(sseResp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("unexpected SSE response: status=%d ct=%q", sseResp.StatusCode, sseResp.Header.Get("Content-Type"))
+	}
+
+	lineCh := make(chan string, 64)
+	scanErrCh := make(chan error, 1)
+	go func() {
+		sc := bufio.NewScanner(sseResp.Body)
+		for sc.Scan() {
+			lineCh <- sc.Text()
+		}
+		scanErrCh <- sc.Err()
+	}()
+
+	waitForSSELine := func(substr string) {
+		t.Helper()
+		deadline := time.NewTimer(10 * time.Second)
+		defer deadline.Stop()
+		for {
+			select {
+			case l := <-lineCh:
+				if strings.Contains(l, substr) {
+					return
+				}
+			case err := <-scanErrCh:
+				t.Fatalf("SSE stream ended early waiting for %q: err=%v", substr, err)
+			case <-deadline.C:
+				t.Fatalf("timeout waiting for SSE line containing %q", substr)
+			}
+		}
+	}
+
+	waitForSSELine(": connected")
+
+	// Trigger a catalog mutation and verify SSE emits sync_changed with cursor JSON without leaking payloads.
+	resp, body = doJSONReq(t, http.MethodPost, apiSrv.URL+"/v1/sync/operations", ownerJWT, wsID.String(), map[string]any{
+		"deviceId": "dev_sse",
+		"operations": []map[string]any{
+			{
+				"operationId": mustV7(t),
+				"action":      "CreateLocation",
+				"payload":     map[string]any{"name": "SSE Dock", "code": "SSE-01", "locationType": "zone"},
+			},
+		},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("trigger SSE mutation status=%d body=%s", resp.StatusCode, body)
+	}
+	var trigRes syncdomain.SyncOperationsResult
+	if err := json.Unmarshal(body, &trigRes); err != nil || len(trigRes.Results) != 1 || trigRes.Results[0].Status != syncdomain.ReceiptApplied {
+		t.Fatalf("unexpected trigger SSE mutation receipt: err=%v body=%s", err, body)
+	}
+	waitForSSELine("event: sync_changed")
+	waitForSSELine(`data: {"cursor":`)
+	cancelSSE()
+
+	// Verify Last-Event-ID=0 catches up immediately on connect.
+	catchCtx, cancelCatch := context.WithTimeout(ctx, 3*time.Second)
+	defer cancelCatch()
+	catchReq, _ := http.NewRequestWithContext(catchCtx, http.MethodGet, apiSrv.URL+"/v1/sync/stream", nil)
+	catchReq.Header.Set("Authorization", "Bearer "+readerJWT)
+	catchReq.Header.Set("X-Workspace-Id", wsID.String())
+	catchReq.Header.Set("Last-Event-ID", "0")
+	catchResp, err := http.DefaultClient.Do(catchReq)
+	if err != nil {
+		t.Fatalf("catch-up SSE Do: %v", err)
+	}
+	defer catchResp.Body.Close()
+	scCatch := bufio.NewScanner(catchResp.Body)
+	seenCatchUp := false
+	for i := 0; i < 10 && scCatch.Scan(); i++ {
+		if strings.Contains(scCatch.Text(), "event: sync_changed") {
+			seenCatchUp = true
+			break
+		}
+	}
+	if !seenCatchUp {
+		t.Fatal("expected immediate sync_changed catch-up event for Last-Event-ID: 0")
+	}
+	_ = catchResp.Body.Close()
+
+	// 9. Strict query validation rejects unknown params on sync endpoints.
+	if rBadQ, _ := doJSONReq(t, http.MethodGet, apiSrv.URL+"/v1/sync/snapshot?unexpected=1", readerJWT, wsID.String(), nil); rBadQ.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown query on snapshot status=%d, want 400", rBadQ.StatusCode)
+	}
+	if rBadQ2, _ := doJSONReq(t, http.MethodGet, apiSrv.URL+"/v1/sync/changes?unexpected=1", readerJWT, wsID.String(), nil); rBadQ2.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown query on changes status=%d, want 400", rBadQ2.StatusCode)
+	}
+
+	// 10. Pre-existing IngestRfidScanSession receipt replayed in /v1/sync/operations rejects with VALIDATION_ERROR (never 500).
+	opScanExisting := mustV7(t)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.sync_operation_receipts (workspace_id, operation_id, action, status, response_json)
+		VALUES ($1, $2, 'IngestRfidScanSession', 'applied', '{"requestHash":"abc","result":{}}'::jsonb)
+	`, wsID, opScanExisting); err != nil {
+		t.Fatalf("seed scan receipt: %v", err)
+	}
+	resp, body = doJSONReq(t, http.MethodPost, apiSrv.URL+"/v1/sync/operations", ownerJWT, wsID.String(), map[string]any{
+		"deviceId": "dev_scan_replay",
+		"operations": []map[string]any{
+			{
+				"operationId": opScanExisting,
+				"action":      "IngestRfidScanSession",
+				"payload":     map[string]any{"sourceApp": "handheld"},
+			},
+		},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("scan replay in sync batch status=%d body=%s, want 200", resp.StatusCode, body)
+	}
+	var scanReplayRes syncdomain.SyncOperationsResult
+	if err := json.Unmarshal(body, &scanReplayRes); err != nil || len(scanReplayRes.Results) != 1 || scanReplayRes.Results[0].Status != syncdomain.ReceiptRejected {
+		t.Fatalf("expected rejected receipt for IngestRfidScanSession in sync batch, got err=%v body=%s", err, body)
+	}
+
+	// 11. Mid-stream JWT expiry emits event: revoked {"reason":"token_expired"} and closes the SSE stream.
+	expCtx, cancelExp := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelExp()
+	expReq, _ := http.NewRequestWithContext(expCtx, http.MethodGet, apiSrv.URL+"/v1/sync/stream", nil)
+	expReq.Header.Set("Authorization", "Bearer "+readerJWT)
+	expReq.Header.Set("X-Workspace-Id", wsID.String())
+	expResp, err := http.DefaultClient.Do(expReq)
+	if err != nil {
+		t.Fatalf("expiry test SSE Do: %v", err)
+	}
+	defer expResp.Body.Close()
+	expSc := bufio.NewScanner(expResp.Body)
+	if !expSc.Scan() || !strings.Contains(expSc.Text(), ": connected") {
+		t.Fatalf("expected : connected on expiry SSE stream, err=%v", expSc.Err())
+	}
+	expiredClock := now.Add(20 * time.Minute)
+	sseNow.Store(&expiredClock)
+	seenExpiredEvent := false
+	for expSc.Scan() {
+		line := expSc.Text()
+		if strings.Contains(line, `"reason":"token_expired"`) {
+			seenExpiredEvent = true
+			break
+		}
+	}
+	if !seenExpiredEvent {
+		t.Fatalf("expected token_expired revoked event on SSE stream after JWT expiry, scanErr=%v", expSc.Err())
+	}
+	_ = expResp.Body.Close()
+	resetClock := now
+	sseNow.Store(&resetClock)
+
+	// 12. Closing shutdownCh gracefully terminates active SSE streams while normal REST requests still succeed.
+	sdCtx, cancelSD := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelSD()
+	sdReq, _ := http.NewRequestWithContext(sdCtx, http.MethodGet, apiSrv.URL+"/v1/sync/stream", nil)
+	sdReq.Header.Set("Authorization", "Bearer "+readerJWT)
+	sdReq.Header.Set("X-Workspace-Id", wsID.String())
+	sdResp, err := http.DefaultClient.Do(sdReq)
+	if err != nil {
+		t.Fatalf("shutdown test SSE Do: %v", err)
+	}
+	defer sdResp.Body.Close()
+	sdSc := bufio.NewScanner(sdResp.Body)
+	if !sdSc.Scan() || !strings.Contains(sdSc.Text(), ": connected") {
+		t.Fatalf("expected : connected on shutdown SSE stream, err=%v", sdSc.Err())
+	}
+	close(shutdownCh)
+	doneCh := make(chan bool, 1)
+	go func() {
+		for sdSc.Scan() {
+		}
+		doneCh <- sdSc.Err() == nil
+	}()
+	select {
+	case cleanEOF := <-doneCh:
+		if !cleanEOF {
+			t.Fatalf("expected clean EOF on SSE stream after shutdown signal, got err=%v", sdSc.Err())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("SSE stream did not terminate after shutdownCh closed")
+	}
+	if respAfter, _ := doJSONReq(t, http.MethodGet, apiSrv.URL+"/v1/sync/snapshot", readerJWT, wsID.String(), nil); respAfter.StatusCode != http.StatusOK {
+		t.Fatalf("snapshot after shutdownCh close status=%d, want 200", respAfter.StatusCode)
+	}
+
+	// 13. SSE stream rejects blank cursor=, blank Last-Event-ID, and duplicate Last-Event-ID with 400.
+	blankCurReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, apiSrv.URL+"/v1/sync/stream?cursor=", nil)
+	blankCurReq.Header.Set("Authorization", "Bearer "+readerJWT)
+	blankCurReq.Header.Set("X-Workspace-Id", wsID.String())
+	blankCurResp, err := http.DefaultClient.Do(blankCurReq)
+	if err != nil {
+		t.Fatalf("blank cursor SSE Do: %v", err)
+	}
+	_ = blankCurResp.Body.Close()
+	if blankCurResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("blank cursor status=%d, want 400", blankCurResp.StatusCode)
+	}
+
+	blankLEIReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, apiSrv.URL+"/v1/sync/stream", nil)
+	blankLEIReq.Header.Set("Authorization", "Bearer "+readerJWT)
+	blankLEIReq.Header.Set("X-Workspace-Id", wsID.String())
+	blankLEIReq.Header.Set("Last-Event-ID", "   ")
+	blankLEIResp, err := http.DefaultClient.Do(blankLEIReq)
+	if err != nil {
+		t.Fatalf("blank Last-Event-ID SSE Do: %v", err)
+	}
+	_ = blankLEIResp.Body.Close()
+	if blankLEIResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("blank Last-Event-ID status=%d, want 400", blankLEIResp.StatusCode)
+	}
+
+	dupLEIReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, apiSrv.URL+"/v1/sync/stream", nil)
+	dupLEIReq.Header.Set("Authorization", "Bearer "+readerJWT)
+	dupLEIReq.Header.Set("X-Workspace-Id", wsID.String())
+	dupLEIReq.Header.Add("Last-Event-ID", "1")
+	dupLEIReq.Header.Add("Last-Event-ID", "2")
+	dupLEIResp, err := http.DefaultClient.Do(dupLEIReq)
+	if err != nil {
+		t.Fatalf("duplicate Last-Event-ID SSE Do: %v", err)
+	}
+	_ = dupLEIResp.Body.Close()
+	if dupLEIResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("duplicate Last-Event-ID status=%d, want 400", dupLEIResp.StatusCode)
 	}
 }

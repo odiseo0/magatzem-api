@@ -68,13 +68,16 @@ func (h *LocationHandler) listLocations(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	page, limit, err := parsePagination(r)
+	q, ok := httputil.ParseStrictQuery(w, r, "parentId", "locationType", "locationRole", "status", "view", "page", "limit")
+	if !ok {
+		return
+	}
+	page, limit, err := parsePaginationQuery(q)
 	if err != nil {
 		writeMappedError(w, r, h.logger, err)
 		return
 	}
 
-	q := r.URL.Query()
 	in := application.ListLocationsInput{
 		Page:  page,
 		Limit: limit,
@@ -154,7 +157,10 @@ func (h *LocationHandler) lookupLocation(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	q := r.URL.Query()
+	q, ok := httputil.ParseStrictQuery(w, r, "qrToken", "rfidEpc")
+	if !ok {
+		return
+	}
 	loc, err := h.service.Lookup(r.Context(), principal, wsID, q.Get("qrToken"), q.Get("rfidEpc"))
 	if err != nil {
 		writeMappedError(w, r, h.logger, err)

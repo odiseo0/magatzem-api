@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -42,6 +43,7 @@ type OIDCClaims struct {
 	Email         string
 	EmailVerified bool
 	FullName      string
+	ExpiresAt     *time.Time
 }
 
 // AuthPublicConfig describes the public Authentik OIDC parameters required by clients.
@@ -49,6 +51,7 @@ type AuthPublicConfig struct {
 	Provider  string `json:"provider"`
 	IssuerURL string `json:"issuerUrl"`
 	Audience  string `json:"audience"`
+	ClientID  string `json:"clientId"`
 }
 
 // WorkspaceSummary describes an active workspace membership exposed by GET /v1/auth/me.
@@ -137,6 +140,7 @@ func NormalizeVerifiedTokenClaims(c OIDCClaims) (OIDCClaims, error) {
 		Email:         email,
 		EmailVerified: c.EmailVerified,
 		FullName:      fullName,
+		ExpiresAt:     c.ExpiresAt,
 	}, nil
 }
 

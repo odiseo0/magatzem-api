@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -23,13 +25,20 @@ type jsonOptional[T any] struct {
 
 func (o *jsonOptional[T]) UnmarshalJSON(data []byte) error {
 	o.Set = true
-	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
 		o.Value = nil
 		return nil
 	}
 	var v T
-	if err := json.Unmarshal(data, &v); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&v); err != nil {
 		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected trailing JSON token")
 	}
 	o.Value = &v
 	return nil
@@ -77,10 +86,39 @@ func parseUUIDv7Path(raw, field string) (uuid.UUID, error) {
 	return id, nil
 }
 
-func parsePagination(r *http.Request) (page int, limit int, err error) {
+func resolveOperationID(w http.ResponseWriter, r *http.Request, bodyOpID *uuid.UUID) (*uuid.UUID, bool) {
+	opID := bodyOpID
+	rawHeader, present, duplicate := httputil.SingleHeader(r, "Idempotency-Key")
+	if duplicate {
+		httputil.WriteError(w, r, http.StatusBadRequest, httputil.CodeValidationError, "Idempotency-Key header must not be duplicated.", map[string]any{"field": "Idempotency-Key"})
+		return nil, false
+	}
+	if !present {
+		return opID, true
+	}
+	rawIdem := strings.TrimSpace(rawHeader)
+	if rawIdem == "" {
+		httputil.WriteError(w, r, http.StatusBadRequest, httputil.CodeValidationError, "Idempotency-Key header must be a valid UUIDv7.", map[string]any{"field": "Idempotency-Key"})
+		return nil, false
+	}
+	hdrID, err := parseUUIDv7Path(rawIdem, "Idempotency-Key")
+	if err != nil {
+		writeMappedError(w, r, nil, err)
+		return nil, false
+	}
+	if opID != nil && *opID != hdrID {
+		httputil.WriteError(w, r, http.StatusBadRequest, httputil.CodeValidationError, "Idempotency-Key header does not match operationId in body.", map[string]any{"field": "operationId"})
+		return nil, false
+	}
+	if opID == nil {
+		opID = &hdrID
+	}
+	return opID, true
+}
+
+func parsePaginationQuery(q url.Values) (page int, limit int, err error) {
 	page = 1
 	limit = 50
-	q := r.URL.Query()
 	if rawPage := strings.TrimSpace(q.Get("page")); rawPage != "" {
 		v, convErr := strconv.Atoi(rawPage)
 		if convErr != nil || v < 1 || v > 1_000_000 {

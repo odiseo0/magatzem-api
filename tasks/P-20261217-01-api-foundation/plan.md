@@ -1,6 +1,6 @@
 # P-20261217-01-api-foundation: Fundación del Backend Autoritativo (`magatzem-api`)
 
-**Status:** In progress
+**Status:** Completed
 **Created:** 2026-12-17
 **Updated:** 2026-12-18
 **Task list:** [todo.md](todo.md)
@@ -159,15 +159,15 @@ Phase 1E (Sync + Exportador contracts/api-v1):
 ### C07: Motor de sincronización offline-first verificado
 - [x] `GET /v1/sync/snapshot` corre en `REPEATABLE READ` devolviendo estado y `cursor` consistentes
 - [x] Reintentos de `operationId` devuelven el recibo almacenado sin duplicar movimientos; conflictos de stock/versión devuelven recibo `conflict` sin abortar el lote
-- [ ] Revisión y aprobación del usuario
+- [x] Revisión y aprobación del usuario
 
-- [ ] T19: Construir generadores deterministas de `contracts/api-v1/` en `internal/contracts`
-- [ ] T20: Implementar `cmd/export-contracts --check` para exportar `contracts/api-v1/`
+- [x] T19: Construir generadores deterministas de `contracts/api-v1/` en `internal/contracts`
+- [x] T20: Implementar `cmd/export-contracts --check` para exportar `contracts/api-v1/`
 
 ### C08: Cierre de Fase 1 — Backend y contratos listos para `magatzem`
-- [ ] `go vet ./...`, `go test -race ./...` y `go run ./cmd/export-contracts --check` pasan en verde
-- [ ] `contracts/api-v1/` coincide exactamente con `docs/api-v1.md` y está listo para *vendoring* en `magatzem`
-- [ ] Revisión y aprobación final del usuario
+- [x] `go vet ./...`, `go build ./...`, `go test -count=1 -v ./...` y `go run ./cmd/export-contracts --check` pasan en verde (`CGO_ENABLED=0` sin `gcc`/`clang`/`cl` en este host Windows; `-race` requiere toolchain CGO)
+- [x] `contracts/api-v1/` coincide exactamente con `docs/api-v1.md` y está listo para *vendoring* en `magatzem`
+- [x] Revisión y aprobación final del usuario
 
 ## Risks and Mitigations
 

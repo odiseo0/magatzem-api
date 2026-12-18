@@ -140,6 +140,9 @@ func userSatisfiesRequirement(wsCtx domain.WorkspaceContext, req domain.AccessRe
 		}
 		return false
 	}
+	if !req.OwnerOnly && req.HumanPermission == "" && req.IntegrationScope != "" {
+		return false
+	}
 	if req.OwnerOnly && wsCtx.Role != "owner" {
 		return false
 	}

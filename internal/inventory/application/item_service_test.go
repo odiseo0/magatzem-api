@@ -304,4 +304,22 @@ func TestItemServiceCatalogMultiUOMLookupAndDetail(t *testing.T) {
 	if syncCount != 8 || auditCount != 3 {
 		t.Fatalf("expected syncCount=8 (3 item + 5 item_uom) and auditCount=3, got sync=%d audit=%d", syncCount, auditCount)
 	}
+
+	// Regression: adding a brand-new UOM claiming a code/barcode vacated by an existing UOM in the same PATCH must succeed.
+	// swapped currently has: UOMs[0]={ID:id0, CODE:"CASE24", BC:packBC}, UOMs[1]={ID:id1, CODE:"BOX12", BC:uomBC}.
+	reclaimedSlice := []application.ItemUOMWriteInput{
+		{UOMCode: "CASE24", UOMLabel: "Reclaimed Case", FactorToBase: 6, Barcode: &packBC, UsageRole: domain.UOMUsageRolePurchase},
+		{ID: &swapped.UOMs[0].ID, UOMCode: "PALLET48", UOMLabel: "Moved Existing", FactorToBase: 48, UsageRole: domain.UOMUsageRoleStorage},
+		{ID: &swapped.UOMs[1].ID, UOMCode: "BOX12", UOMLabel: "Kept", FactorToBase: 24, Barcode: &uomBC, UsageRole: domain.UOMUsageRoleStorage},
+	}
+	reclaimed, err := itemSvc.Update(ctx, mgr, ws1, created.ID, application.UpdateItemInput{
+		ExpectedVersion: 3,
+		UOMs:            domain.Optional[[]application.ItemUOMWriteInput]{Set: true, Value: &reclaimedSlice},
+	})
+	if err != nil {
+		t.Fatalf("reclaim vacated code/barcode by new UOM failed: %v", err)
+	}
+	if reclaimed.Version != 4 || len(reclaimed.UOMs) != 3 {
+		t.Fatalf("unexpected reclaimed item version=%d uoms=%d", reclaimed.Version, len(reclaimed.UOMs))
+	}
 }

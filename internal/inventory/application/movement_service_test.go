@@ -1,8 +1,11 @@
 package application_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +14,7 @@ import (
 	"github.com/odiseo0/magatzem-api/internal/inventory/application"
 	"github.com/odiseo0/magatzem-api/internal/inventory/domain"
 	"github.com/odiseo0/magatzem-api/internal/inventory/repository"
+	"github.com/odiseo0/magatzem-api/internal/platform/db"
 	"github.com/odiseo0/magatzem-api/internal/platform/dbtest"
 	wsapp "github.com/odiseo0/magatzem-api/internal/workspaces/application"
 	wsdomain "github.com/odiseo0/magatzem-api/internal/workspaces/domain"
@@ -354,5 +358,104 @@ func TestMovementServiceFEFOTransfersAssetStatusAndTimezone(t *testing.T) {
 		QtyDelta: -1, RFIDTagID: &otherTagID,
 	}); !errors.Is(err, domain.ErrValidation) {
 		t.Fatalf("mismatched rfidTagId item: got %v, want ErrValidation", err)
+	}
+
+	// 8. Phase 2 channel RBAC & FK linkage (CycleCountID -> inventory_use, ScanSessionID -> rfid:ingest).
+	memberUseOnly := mustV7(t)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.users (id, auth_issuer, external_subject, email, password_hash, full_name, status)
+		VALUES ($1, 'https://auth.test/', 'sub-mov-use', 'mov-use@magatzem.test', NULL, 'Use Only', 'active')
+	`, memberUseOnly); err != nil {
+		t.Fatalf("seed memberUseOnly: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.workspace_members (id, workspace_id, user_id, role, inventory_read, inventory_use, inventory_manage)
+		VALUES ($1, $2, $3, 'member', 'granted', 'granted', 'none')
+	`, mustV7(t), wsCaracas, memberUseOnly); err != nil {
+		t.Fatalf("seed memberUseOnly membership: %v", err)
+	}
+	usePrincipal := authdomain.Principal{Kind: authdomain.PrincipalUser, UserID: memberUseOnly}
+
+	// Direct cycle_count_adjustment without CycleCountID still requires inventory_manage.
+	if _, err := movSvc.Record(ctx, usePrincipal, wsCaracas, application.RecordMovementInput{
+		ItemID: asset.ID, LocationID: locA.ID, MovementKind: domain.MovementCycleCountAdjustment, QtyDelta: 1,
+	}); !errors.Is(err, wsdomain.ErrForbidden) {
+		t.Fatalf("direct cycle_count_adjustment by inventory_use: got %v, want ErrForbidden", err)
+	}
+
+	// Seed cycle_count, restock_order, and external_scan_session to verify RecordTx FK persistence and RBAC.
+	ccID := mustV7(t)
+	roID := mustV7(t)
+	sessID := mustV7(t)
+	rfidTokID := mustV7(t)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.cycle_counts (id, workspace_id, location_id, abc_scope, status, started_by_user_id)
+		VALUES ($1, $2, $3, 'all', 'in_progress', $4)
+	`, ccID, wsCaracas, locA.ID, memberUseOnly); err != nil {
+		t.Fatalf("seed cycle_count: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.restock_orders (id, workspace_id, status, blind_receiving, created_by_user_id)
+		VALUES ($1, $2, 'sent', true, $3)
+	`, roID, wsCaracas, ownerID); err != nil {
+		t.Fatalf("seed restock_order: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.integration_tokens (id, workspace_id, name, token_prefix, token_hash, scopes, status, created_by_user_id)
+		VALUES ($1, $2, 'RFID Reader', 'mgz_it_rfid1', $3, ARRAY['rfid:ingest']::text[], 'active', $4)
+	`, rfidTokID, wsCaracas, strings.Repeat("b", 64), ownerID); err != nil {
+		t.Fatalf("seed rfid integration token: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.external_scan_sessions
+			(id, workspace_id, source_app, reader_id, capture_method, direction, location_id, raw_tag_count, deduplicated_count, unknown_tag_count, status, integration_token_id, operation_id, captured_at, processed_at)
+		VALUES ($1, $2, 'handheld', 'rdr-1', 'rfid_uhf', 'in', $3, 1, 1, 0, 'received', $4, $5, $6, $6)
+	`, sessID, wsCaracas, locA.ID, rfidTokID, mustV7(t), fixedNow); err != nil {
+		t.Fatalf("seed scan session: %v", err)
+	}
+
+	err = db.WithTx(ctx, pool, func(ctx context.Context, tx db.DBTX) error {
+		resCC, _, err := movSvc.RecordTx(ctx, tx, usePrincipal, wsCaracas, application.RecordMovementInput{
+			ItemID: asset.ID, LocationID: locA.ID, MovementKind: domain.MovementCycleCountAdjustment,
+			QtyDelta: 2, CycleCountID: &ccID,
+		}, false)
+		if err != nil {
+			return fmt.Errorf("RecordTx with CycleCountID: %w", err)
+		}
+		if resCC.Movements[0].CycleCountID == nil || *resCC.Movements[0].CycleCountID != ccID {
+			t.Fatalf("expected CycleCountID=%s, got %+v", ccID, resCC.Movements[0].CycleCountID)
+		}
+
+		resRO, _, err := movSvc.RecordTx(ctx, tx, usePrincipal, wsCaracas, application.RecordMovementInput{
+			ItemID: asset.ID, LocationID: locA.ID, MovementKind: domain.MovementPurchaseIn,
+			QtyDelta: 3, RestockOrderID: &roID,
+		}, false)
+		if err != nil {
+			return fmt.Errorf("RecordTx with RestockOrderID: %w", err)
+		}
+		if resRO.Movements[0].RestockOrderID == nil || *resRO.Movements[0].RestockOrderID != roID {
+			t.Fatalf("expected RestockOrderID=%s, got %+v", roID, resRO.Movements[0].RestockOrderID)
+		}
+
+		rfidPrincipal := authdomain.Principal{
+			Kind:               authdomain.PrincipalIntegrationToken,
+			IntegrationTokenID: rfidTokID,
+			WorkspaceID:        wsCaracas,
+			Scopes:             []string{"rfid:ingest"},
+		}
+		resRFID, _, err := movSvc.RecordTx(ctx, tx, rfidPrincipal, wsCaracas, application.RecordMovementInput{
+			ItemID: asset.ID, LocationID: locA.ID, MovementKind: domain.MovementPurchaseIn,
+			CaptureMethod: domain.CaptureMethodRFIDUHF, QtyDelta: 1, RFIDTagID: &otherTagID, ScanSessionID: &sessID,
+		}, false)
+		if err != nil {
+			return fmt.Errorf("RecordTx with ScanSessionID + rfid:ingest: %w", err)
+		}
+		if resRFID.Movements[0].ScanSessionID == nil || *resRFID.Movements[0].ScanSessionID != sessID {
+			t.Fatalf("expected ScanSessionID=%s, got %+v", sessID, resRFID.Movements[0].ScanSessionID)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Phase 2 RecordTx checks: %v", err)
 	}
 }

@@ -11,8 +11,14 @@ import (
 	authdomain "github.com/odiseo0/magatzem-api/internal/auth/domain"
 	invdomain "github.com/odiseo0/magatzem-api/internal/inventory/domain"
 	"github.com/odiseo0/magatzem-api/internal/platform/db"
+	rfiddomain "github.com/odiseo0/magatzem-api/internal/rfid/domain"
 	"github.com/odiseo0/magatzem-api/internal/sync/domain"
 	wsdomain "github.com/odiseo0/magatzem-api/internal/workspaces/domain"
+)
+
+const (
+	snapshotMovementWindowDays = 90
+	snapshotMovementLimit      = 2000
 )
 
 var readAccessReq = wsdomain.AccessRequirement{
@@ -34,6 +40,13 @@ type SyncReadRepository interface {
 	ListAllItemUOMs(ctx context.Context, q db.DBTX, workspaceID uuid.UUID) ([]invdomain.ItemUOM, error)
 	ListAllStockBalances(ctx context.Context, q db.DBTX, workspaceID uuid.UUID) ([]invdomain.StockBalance, error)
 	ListAllBatches(ctx context.Context, q db.DBTX, workspaceID uuid.UUID) ([]invdomain.Batch, error)
+	ListAllRFIDTags(ctx context.Context, q db.DBTX, workspaceID uuid.UUID) ([]rfiddomain.RFIDTag, error)
+	ListRecentMovements(ctx context.Context, q db.DBTX, workspaceID uuid.UUID, since time.Time, limit int) ([]invdomain.Movement, error)
+	ListAllRestockOrders(ctx context.Context, q db.DBTX, workspaceID uuid.UUID) ([]invdomain.RestockOrder, error)
+	ListAllRestockOrderItems(ctx context.Context, q db.DBTX, workspaceID uuid.UUID) ([]invdomain.RestockOrderItem, error)
+	ListAllCycleCounts(ctx context.Context, q db.DBTX, workspaceID uuid.UUID) ([]invdomain.CycleCount, error)
+	ListAllIncidents(ctx context.Context, q db.DBTX, workspaceID uuid.UUID) ([]invdomain.Incident, error)
+	GetWorkspaceChangeLogBounds(ctx context.Context, q db.DBTX, workspaceID uuid.UUID, audiences []string) (int64, int64, error)
 	ListChanges(ctx context.Context, q db.DBTX, workspaceID uuid.UUID, audiences []string, cursor int64, limit int) ([]domain.SyncChange, bool, error)
 }
 
@@ -131,17 +144,47 @@ func (s *ReadService) Snapshot(
 				batches[i].ExpiryBand = invdomain.ClassifyExpiryBand(expDate, localToday)
 			}
 		}
+		rfidTags, err := s.repo.ListAllRFIDTags(ctx, tx, workspaceID)
+		if err != nil {
+			return fmt.Errorf("list snapshot rfid tags: %w", err)
+		}
+		movements, err := s.repo.ListRecentMovements(ctx, tx, workspaceID, now.AddDate(0, 0, -snapshotMovementWindowDays), snapshotMovementLimit)
+		if err != nil {
+			return fmt.Errorf("list snapshot movements: %w", err)
+		}
+		restockOrders, err := s.repo.ListAllRestockOrders(ctx, tx, workspaceID)
+		if err != nil {
+			return fmt.Errorf("list snapshot restock orders: %w", err)
+		}
+		restockItems, err := s.repo.ListAllRestockOrderItems(ctx, tx, workspaceID)
+		if err != nil {
+			return fmt.Errorf("list snapshot restock order items: %w", err)
+		}
+		cycleCounts, err := s.repo.ListAllCycleCounts(ctx, tx, workspaceID)
+		if err != nil {
+			return fmt.Errorf("list snapshot cycle counts: %w", err)
+		}
+		incidents, err := s.repo.ListAllIncidents(ctx, tx, workspaceID)
+		if err != nil {
+			return fmt.Errorf("list snapshot incidents: %w", err)
+		}
 
 		out = domain.SyncSnapshot{
-			Cursor:        cursor,
-			GeneratedAt:   now,
-			Workspace:     wsCtx,
-			Locations:     locations,
-			Suppliers:     suppliers,
-			Items:         items,
-			ItemUOMs:      uoms,
-			StockBalances: balances,
-			Batches:       batches,
+			Cursor:            cursor,
+			GeneratedAt:       now,
+			Workspace:         wsCtx,
+			Locations:         locations,
+			Suppliers:         suppliers,
+			Items:             items,
+			ItemUOMs:          uoms,
+			StockBalances:     balances,
+			Batches:           batches,
+			RFIDTags:          rfidTags,
+			Movements:         movements,
+			RestockOrders:     restockOrders,
+			RestockOrderItems: restockItems,
+			CycleCounts:       cycleCounts,
+			Incidents:         incidents,
 		}
 		return nil
 	})
@@ -176,12 +219,28 @@ func (s *ReadService) Changes(
 			return err
 		}
 
-		audiences := audiencesForCaller(principal, wsCtx)
+		callerAudiences := audiencesForCaller(principal, wsCtx)
+		audiences := callerAudiences
 		if cleanAud != "" {
 			if cleanAud == domain.AudienceMembers && !canReadMembersAudience(principal, wsCtx) {
 				return wsdomain.ErrForbidden
 			}
 			audiences = []string{cleanAud}
+		}
+
+		minSeq, maxSeq, err := s.repo.GetWorkspaceChangeLogBounds(ctx, tx, workspaceID, callerAudiences)
+		if err != nil {
+			return fmt.Errorf("read sync changelog bounds: %w", err)
+		}
+		if in.Cursor > maxSeq || (in.Cursor > 0 && minSeq > 0 && in.Cursor < minSeq) {
+			out = domain.SyncChangesResult{
+				Cursor:           in.Cursor,
+				NextCursor:       maxSeq,
+				HasMore:          false,
+				RequiresSnapshot: true,
+				Changes:          []domain.SyncChange{},
+			}
+			return nil
 		}
 
 		changes, hasMore, err := s.repo.ListChanges(ctx, tx, workspaceID, audiences, in.Cursor, limit)
@@ -204,6 +263,32 @@ func (s *ReadService) Changes(
 		return domain.SyncChangesResult{}, err
 	}
 	return out, nil
+}
+
+// LatestCursor returns the current sync cursor visible to principal inside workspaceID,
+// re-authorizing workspace membership/permissions on every check.
+func (s *ReadService) LatestCursor(
+	ctx context.Context,
+	principal authdomain.Principal,
+	workspaceID uuid.UUID,
+) (int64, error) {
+	if s.pool == nil || s.repo == nil || s.authorizer == nil {
+		return 0, errors.New("sync read service is misconfigured: nil dependency")
+	}
+	if !invdomain.IsValidUUIDv7(workspaceID) {
+		return 0, fmt.Errorf("%w: workspaceId must be a valid UUIDv7", domain.ErrValidation)
+	}
+	var cursor int64
+	err := db.WithRepeatableReadTx(ctx, s.pool, func(ctx context.Context, tx db.DBTX) error {
+		wsCtx, err := s.authorizer.AuthorizeTx(ctx, tx, principal, workspaceID, readAccessReq)
+		if err != nil {
+			return err
+		}
+		audiences := audiencesForCaller(principal, wsCtx)
+		cursor, err = s.repo.GetMaxSyncCursor(ctx, tx, workspaceID, audiences)
+		return err
+	})
+	return cursor, err
 }
 
 func canReadMembersAudience(principal authdomain.Principal, wsCtx wsdomain.WorkspaceContext) bool {

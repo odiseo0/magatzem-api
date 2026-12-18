@@ -66,8 +66,13 @@ func WorkspaceRBAC(authorizer WorkspaceAuthorizer, req wsdomain.AccessRequiremen
 				return
 			}
 
-			rawWS := strings.TrimSpace(r.Header.Get(workspaceIDHeader))
-			if rawWS == "" {
+			rawWSHeader, present, duplicate := SingleHeader(r, workspaceIDHeader)
+			if duplicate {
+				WriteError(w, r, http.StatusBadRequest, CodeValidationError, "X-Workspace-Id header must not be duplicated.", map[string]any{"field": workspaceIDHeader})
+				return
+			}
+			rawWS := strings.TrimSpace(rawWSHeader)
+			if !present || rawWS == "" {
 				WriteError(w, r, http.StatusBadRequest, CodeValidationError, "X-Workspace-Id header is required.", nil)
 				return
 			}

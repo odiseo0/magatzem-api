@@ -936,19 +936,89 @@ type Batch struct {
 	Version          int         `json:"version"`
 }
 
+// RFIDTagType enumerates tag technology supported by magatzem.rfid_tags.
+type RFIDTagType string
+
+const (
+	RFIDTagTypeUHF RFIDTagType = "uhf"
+	RFIDTagTypeNFC RFIDTagType = "nfc"
+)
+
+func (t RFIDTagType) Valid() bool {
+	return t == RFIDTagTypeUHF || t == RFIDTagTypeNFC
+}
+
+// RFIDTargetType enumerates target entity bindings in magatzem.rfid_tags.
+type RFIDTargetType string
+
+const (
+	RFIDTargetItemUnit      RFIDTargetType = "item_unit"
+	RFIDTargetItemUOMPack   RFIDTargetType = "item_uom_pack"
+	RFIDTargetBatch         RFIDTargetType = "batch"
+	RFIDTargetReusableAsset RFIDTargetType = "reusable_asset"
+	RFIDTargetLocation      RFIDTargetType = "location"
+)
+
+func (t RFIDTargetType) Valid() bool {
+	switch t {
+	case RFIDTargetItemUnit, RFIDTargetItemUOMPack, RFIDTargetBatch, RFIDTargetReusableAsset, RFIDTargetLocation:
+		return true
+	default:
+		return false
+	}
+}
+
+// RFIDTagStatus enumerates lifecycle states in magatzem.rfid_tags.
+type RFIDTagStatus string
+
+const (
+	RFIDTagStatusActive     RFIDTagStatus = "active"
+	RFIDTagStatusDispatched RFIDTagStatus = "dispatched"
+	RFIDTagStatusDetached   RFIDTagStatus = "detached"
+	RFIDTagStatusDamaged    RFIDTagStatus = "damaged"
+	RFIDTagStatusLost       RFIDTagStatus = "lost"
+)
+
+func (s RFIDTagStatus) Valid() bool {
+	switch s {
+	case RFIDTagStatusActive, RFIDTagStatusDispatched, RFIDTagStatusDetached, RFIDTagStatusDamaged, RFIDTagStatusLost:
+		return true
+	default:
+		return false
+	}
+}
+
+// ItemLookupMatchBy identifies which key resolved a catalog item lookup.
+type ItemLookupMatchBy string
+
+const (
+	ItemLookupMatchItemBarcode ItemLookupMatchBy = "item_barcode"
+	ItemLookupMatchUOMBarcode  ItemLookupMatchBy = "uom_barcode"
+	ItemLookupMatchItemQRToken ItemLookupMatchBy = "item_qr_token"
+)
+
+func (m ItemLookupMatchBy) Valid() bool {
+	switch m {
+	case ItemLookupMatchItemBarcode, ItemLookupMatchUOMBarcode, ItemLookupMatchItemQRToken:
+		return true
+	default:
+		return false
+	}
+}
+
 // RFIDTagSummary describes an RFID tag linked to an item in GET /v1/items/{itemId}.
 type RFIDTagSummary struct {
-	ID         uuid.UUID  `json:"id"`
-	EPC        string     `json:"epc"`
-	TID        *string    `json:"tid,omitempty"`
-	TagType    string     `json:"tagType"`
-	TargetType string     `json:"targetType"`
-	ItemUOMID  *uuid.UUID `json:"itemUomId,omitempty"`
-	BatchID    *uuid.UUID `json:"batchId,omitempty"`
-	LocationID *uuid.UUID `json:"locationId,omitempty"`
-	Status     string     `json:"status"`
-	AssignedAt time.Time  `json:"assignedAt"`
-	LastSeenAt *time.Time `json:"lastSeenAt,omitempty"`
+	ID         uuid.UUID      `json:"id"`
+	EPC        string         `json:"epc"`
+	TID        *string        `json:"tid,omitempty"`
+	TagType    RFIDTagType    `json:"tagType"`
+	TargetType RFIDTargetType `json:"targetType"`
+	ItemUOMID  *uuid.UUID     `json:"itemUomId,omitempty"`
+	BatchID    *uuid.UUID     `json:"batchId,omitempty"`
+	LocationID *uuid.UUID     `json:"locationId,omitempty"`
+	Status     RFIDTagStatus  `json:"status"`
+	AssignedAt time.Time      `json:"assignedAt"`
+	LastSeenAt *time.Time     `json:"lastSeenAt,omitempty"`
 }
 
 // ItemSummary combines an Item with aggregated stock balance and alert status.
@@ -977,10 +1047,10 @@ type ItemDetail struct {
 
 // ItemLookupResult returns an item matched by barcode, item qrToken, or UOM barcode.
 type ItemLookupResult struct {
-	Item         Item     `json:"item"`
-	MatchedBy    string   `json:"matchedBy"`
-	MatchedUOM   *ItemUOM `json:"matchedUom,omitempty"`
-	FactorToBase int      `json:"factorToBase"`
+	Item         Item              `json:"item"`
+	MatchedBy    ItemLookupMatchBy `json:"matchedBy"`
+	MatchedUOM   *ItemUOM          `json:"matchedUom,omitempty"`
+	FactorToBase int               `json:"factorToBase"`
 }
 
 // GenerateItemQRToken generates a URL-safe random QR token for an item.

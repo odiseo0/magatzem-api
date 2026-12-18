@@ -22,6 +22,7 @@ type Principal struct {
 	IntegrationTokenID uuid.UUID
 	WorkspaceID        uuid.UUID
 	Scopes             []string
+	TokenExpiresAt     *time.Time
 }
 
 // HasScope reports whether an integration token principal includes scope.

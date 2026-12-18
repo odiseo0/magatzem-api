@@ -146,4 +146,15 @@ func TestWorkspaceRBACMiddleware(t *testing.T) {
 	if logged := logBuf.String(); !strings.Contains(logged, "workspace rbac authorization failed") || !strings.Contains(logged, "db error") {
 		t.Fatalf("expected internal rbac error in slog, got: %s", logged)
 	}
+
+	// Duplicate X-Workspace-Id header returns 400 VALIDATION_ERROR without hitting authorizer.
+	dupH := httputil.Chain(baseHandler, httputil.RequestID, injectUser, httputil.WorkspaceRBAC(authz, reqSpec, logger))
+	dupReq := httptest.NewRequest(http.MethodGet, "/v1/items", nil)
+	dupReq.Header.Add("X-Workspace-Id", wsAllowed.String())
+	dupReq.Header.Add("X-Workspace-Id", wsOther.String())
+	dupRec := httptest.NewRecorder()
+	dupH.ServeHTTP(dupRec, dupReq)
+	if dupRec.Code != http.StatusBadRequest {
+		t.Fatalf("duplicate X-Workspace-Id status = %d, want 400 (body=%s)", dupRec.Code, dupRec.Body.String())
+	}
 }

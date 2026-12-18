@@ -182,3 +182,30 @@ func TestAuthMiddlewareNilAuthenticatorReturns500(t *testing.T) {
 		t.Fatalf("code = %q, want INTERNAL_ERROR", env.Error.Code)
 	}
 }
+
+func TestAuthMiddlewareRejectsDuplicateAuthorizationHeader(t *testing.T) {
+	called := false
+	auth := stubAuthenticator{
+		fn: func(_ context.Context, _ string) (authdomain.Principal, error) {
+			called = true
+			return authdomain.Principal{}, nil
+		},
+	}
+	h := httputil.Chain(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}),
+		httputil.RequestID,
+		httputil.Auth(auth, nil),
+	)
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/protected", nil)
+	req.Header.Add("Authorization", "Bearer tok1")
+	req.Header.Add("Authorization", "Bearer tok2")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized || called {
+		t.Fatalf("duplicate Authorization got status=%d called=%v, want 401/false", rec.Code, called)
+	}
+}

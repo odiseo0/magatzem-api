@@ -45,6 +45,9 @@ func setNoStore(w http.ResponseWriter) {
 
 func (h *Handler) getConfig(w http.ResponseWriter, r *http.Request) {
 	setNoStore(w)
+	if _, ok := httputil.ParseStrictQuery(w, r); !ok {
+		return
+	}
 	if h.service == nil {
 		if h.logger != nil {
 			h.logger.Error("auth handler misconfigured: nil service",
@@ -59,6 +62,9 @@ func (h *Handler) getConfig(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) getMe(w http.ResponseWriter, r *http.Request) {
 	setNoStore(w)
+	if _, ok := httputil.ParseStrictQuery(w, r); !ok {
+		return
+	}
 	if h.service == nil {
 		if h.logger != nil {
 			h.logger.Error("auth handler misconfigured: nil service",

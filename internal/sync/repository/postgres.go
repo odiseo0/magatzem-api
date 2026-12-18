@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	invdomain "github.com/odiseo0/magatzem-api/internal/inventory/domain"
 	"github.com/odiseo0/magatzem-api/internal/platform/db"
+	rfiddomain "github.com/odiseo0/magatzem-api/internal/rfid/domain"
 	"github.com/odiseo0/magatzem-api/internal/sync/domain"
 )
 
@@ -305,4 +307,234 @@ func (r *PostgresRepository) ListChanges(
 		return nil, false, err
 	}
 	return out, hasMore, nil
+}
+
+// GetWorkspaceChangeLogBounds returns the lowest and highest sync_change_log seq visible to audiences.
+func (r *PostgresRepository) GetWorkspaceChangeLogBounds(
+	ctx context.Context,
+	q db.DBTX,
+	workspaceID uuid.UUID,
+	audiences []string,
+) (int64, int64, error) {
+	if len(audiences) == 0 {
+		return 0, 0, nil
+	}
+	var minSeq, maxSeq int64
+	err := q.QueryRow(ctx, `
+		SELECT COALESCE(MIN(seq), 0)::bigint, COALESCE(MAX(seq), 0)::bigint
+		FROM magatzem.sync_change_log
+		WHERE workspace_id = $1
+		  AND audience = ANY($2::text[])
+	`, workspaceID, audiences).Scan(&minSeq, &maxSeq)
+	return minSeq, maxSeq, err
+}
+
+// ListAllRFIDTags returns all RFID tags scoped by workspaceID ordered deterministically.
+func (r *PostgresRepository) ListAllRFIDTags(
+	ctx context.Context,
+	q db.DBTX,
+	workspaceID uuid.UUID,
+) ([]rfiddomain.RFIDTag, error) {
+	rows, err := q.Query(ctx, `
+		SELECT id, workspace_id, epc, tid, tag_type, target_type,
+		       item_id, item_uom_id, batch_id, location_id,
+		       status, assigned_at, last_seen_at, created_at, updated_at, version
+		FROM magatzem.rfid_tags
+		WHERE workspace_id = $1
+		ORDER BY id ASC
+	`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []rfiddomain.RFIDTag{}
+	for rows.Next() {
+		var t rfiddomain.RFIDTag
+		if err := rows.Scan(
+			&t.ID, &t.WorkspaceID, &t.EPC, &t.TID, &t.TagType, &t.TargetType,
+			&t.ItemID, &t.ItemUOMID, &t.BatchID, &t.LocationID,
+			&t.Status, &t.AssignedAt, &t.LastSeenAt, &t.CreatedAt, &t.UpdatedAt, &t.Version,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ListRecentMovements returns Kardex movements occurring since `since`, capped at `limit` most recent rows.
+func (r *PostgresRepository) ListRecentMovements(
+	ctx context.Context,
+	q db.DBTX,
+	workspaceID uuid.UUID,
+	since time.Time,
+	limit int,
+) ([]invdomain.Movement, error) {
+	if limit <= 0 {
+		return []invdomain.Movement{}, nil
+	}
+	rows, err := q.Query(ctx, `
+		SELECT id, workspace_id, item_id, location_id, target_location_id,
+		       batch_id, rfid_tag_id, restock_order_id, cycle_count_id, scan_session_id,
+		       movement_kind, capture_method, qty_delta, qty_before, qty_after,
+		       unit_cost::text, unit_sale_price::text, currency, reason,
+		       actor_user_id, integration_token_id, operation_id, occurred_at, created_at
+		FROM magatzem.inventory_movements
+		WHERE workspace_id = $1 AND occurred_at >= $2
+		ORDER BY occurred_at DESC, id DESC
+		LIMIT $3
+	`, workspaceID, since, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []invdomain.Movement{}
+	for rows.Next() {
+		var m invdomain.Movement
+		if err := rows.Scan(
+			&m.ID, &m.WorkspaceID, &m.ItemID, &m.LocationID, &m.TargetLocationID,
+			&m.BatchID, &m.RFIDTagID, &m.RestockOrderID, &m.CycleCountID, &m.ScanSessionID,
+			&m.MovementKind, &m.CaptureMethod, &m.QtyDelta, &m.QtyBefore, &m.QtyAfter,
+			&m.UnitCost, &m.UnitSalePrice, &m.Currency, &m.Reason,
+			&m.ActorUserID, &m.IntegrationTokenID, &m.OperationID, &m.OccurredAt, &m.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ListAllRestockOrders returns all restock orders scoped by workspaceID ordered deterministically.
+func (r *PostgresRepository) ListAllRestockOrders(
+	ctx context.Context,
+	q db.DBTX,
+	workspaceID uuid.UUID,
+) ([]invdomain.RestockOrder, error) {
+	rows, err := q.Query(ctx, `
+		SELECT id, workspace_id, supplier_id, status, blind_receiving, notes,
+		       ordered_at, received_at, created_by_user_id, created_at, updated_at, version
+		FROM magatzem.restock_orders
+		WHERE workspace_id = $1
+		ORDER BY id ASC
+	`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []invdomain.RestockOrder{}
+	for rows.Next() {
+		var o invdomain.RestockOrder
+		if err := rows.Scan(
+			&o.ID, &o.WorkspaceID, &o.SupplierID, &o.Status, &o.BlindReceiving, &o.Notes,
+			&o.OrderedAt, &o.ReceivedAt, &o.CreatedByUserID, &o.CreatedAt, &o.UpdatedAt, &o.Version,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// ListAllRestockOrderItems returns all restock order lines scoped by workspaceID ordered deterministically.
+func (r *PostgresRepository) ListAllRestockOrderItems(
+	ctx context.Context,
+	q db.DBTX,
+	workspaceID uuid.UUID,
+) ([]invdomain.RestockOrderItem, error) {
+	rows, err := q.Query(ctx, `
+		SELECT id, workspace_id, order_id, item_id, destination_location_id,
+		       requested_qty, counted_qty, received_qty, discrepancy_qty,
+		       unit_cost::text, currency, batch_code, expires_at::text
+		FROM magatzem.restock_order_items
+		WHERE workspace_id = $1
+		ORDER BY order_id ASC, item_id ASC, id ASC
+	`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []invdomain.RestockOrderItem{}
+	for rows.Next() {
+		var it invdomain.RestockOrderItem
+		if err := rows.Scan(
+			&it.ID, &it.WorkspaceID, &it.OrderID, &it.ItemID, &it.DestinationLocationID,
+			&it.RequestedQty, &it.CountedQty, &it.ReceivedQty, &it.DiscrepancyQty,
+			&it.UnitCost, &it.Currency, &it.BatchCode, &it.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// ListAllCycleCounts returns all cycle count headers scoped by workspaceID ordered deterministically.
+func (r *PostgresRepository) ListAllCycleCounts(
+	ctx context.Context,
+	q db.DBTX,
+	workspaceID uuid.UUID,
+) ([]invdomain.CycleCount, error) {
+	rows, err := q.Query(ctx, `
+		SELECT id, workspace_id, location_id, abc_scope, status,
+		       started_by_user_id, completed_at, created_at, updated_at, version
+		FROM magatzem.cycle_counts
+		WHERE workspace_id = $1
+		ORDER BY id ASC
+	`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []invdomain.CycleCount{}
+	for rows.Next() {
+		var cc invdomain.CycleCount
+		if err := rows.Scan(
+			&cc.ID, &cc.WorkspaceID, &cc.LocationID, &cc.ABCScope, &cc.Status,
+			&cc.StartedByUserID, &cc.CompletedAt, &cc.CreatedAt, &cc.UpdatedAt, &cc.Version,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, cc)
+	}
+	return out, rows.Err()
+}
+
+// ListAllIncidents returns all incidents scoped by workspaceID ordered deterministically.
+func (r *PostgresRepository) ListAllIncidents(
+	ctx context.Context,
+	q db.DBTX,
+	workspaceID uuid.UUID,
+) ([]invdomain.Incident, error) {
+	rows, err := q.Query(ctx, `
+		SELECT id, workspace_id, incident_type, item_id, location_id,
+		       restock_order_id, batch_id, scan_session_id, unknown_epc, photo_media_id,
+		       notes, status, actor_user_id, resolved_by_user_id, created_at, resolved_at
+		FROM magatzem.incidents
+		WHERE workspace_id = $1
+		ORDER BY created_at DESC, id DESC
+	`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []invdomain.Incident{}
+	for rows.Next() {
+		var inc invdomain.Incident
+		if err := rows.Scan(
+			&inc.ID, &inc.WorkspaceID, &inc.IncidentType, &inc.ItemID, &inc.LocationID,
+			&inc.RestockOrderID, &inc.BatchID, &inc.ScanSessionID, &inc.UnknownEPC, &inc.PhotoMediaID,
+			&inc.Notes, &inc.Status, &inc.ActorUserID, &inc.ResolvedByUserID, &inc.CreatedAt, &inc.ResolvedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, inc)
+	}
+	return out, rows.Err()
 }

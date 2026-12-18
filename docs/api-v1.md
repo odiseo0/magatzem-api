@@ -67,7 +67,7 @@ Todas las respuestas `4xx` / `5xx` devuelven:
 
 | Método y Ruta | Permiso / Scope | Propósito |
 | :--- | :--- | :--- |
-| `GET /v1/auth/config` | Público | Parámetros públicos OIDC de Authentik (`provider`, `issuerUrl`, `audience`) para el flujo PKCE del cliente. |
+| `GET /v1/auth/config` | Público | Parámetros públicos OIDC de Authentik (`provider`, `issuerUrl`, `audience`, `clientId`) para el flujo PKCE del cliente. |
 | `GET /v1/auth/me` | Autenticado (usuario humano) | Perfil del usuario autenticado (con aprovisionamiento JIT en `magatzem.users`) y sus workspaces activos. |
 | `GET /v1/workspaces/current` | Autenticado | Contexto del workspace activo (`timeZone`, `defaultCurrency`, rol y permisos). |
 | `GET /v1/workspace/members` | `owner` | Lista miembros y permisos vigentes. |
@@ -83,7 +83,7 @@ Todas las respuestas `4xx` / `5xx` devuelven:
 | Método y Ruta | Permiso | Propósito |
 | :--- | :--- | :--- |
 | `POST /v1/media/presign-upload` | `inventory_use` o `inventory_manage` | Registra `media_assets` en `pending_upload` y devuelve `uploadUrl` (PUT prefirmada a Garage) + `headers`. Acepta `mediaId` UUIDv7 opcional (para flujo offline). |
-| `POST /v1/media/{mediaId}/confirm` | Creador / `inventory_use` | Ejecuta `HeadObject` en Garage, verifica tamaño/MIME y marca el recurso como `ready`. |
+| `POST /v1/media/{mediaId}/confirm` | Creador + (`inventory_use` o `inventory_manage`) | Ejecuta `HeadObject` en Garage, verifica tamaño/MIME y marca el recurso como `ready`. |
 | `GET /v1/media/{mediaId}/presign-download` | `inventory_read` | Emite URL GET prefirmada de corta duración para visualizar/cachear el archivo. |
 
 **Ejemplo de `POST /v1/media/presign-upload`:**
@@ -236,10 +236,11 @@ Respuesta `200 OK`:
 
 | Método y Ruta | Permiso | Propósito |
 | :--- | :--- | :--- |
-| `GET /v1/sync/snapshot` | `inventory_read` | Descarga consistencia inicial `REPEATABLE READ` + `cursor` inicial de `sync_change_log`. |
-| `GET /v1/sync/changes?cursor={seq}&limit=500` | `inventory_read` | Descarga deltas incrementales (`upsert` / `delete`) desde `seq`. |
+| `GET /v1/sync/snapshot` | `inventory_read` | Descarga consistencia inicial `REPEATABLE READ` (13 entidades, movimientos últimos 90 días máx. 2000) + `cursor` inicial de `sync_change_log`. |
+| `GET /v1/sync/changes?cursor={seq}&limit=500` | `inventory_read` | Descarga deltas incrementales (`upsert` / `delete`) desde `seq` e indica `requiresSnapshot: true` cuando el cursor cliente quedó desfasado. |
 | `POST /v1/sync/operations` | según acción | Procesa lote ordenado de operaciones offline (`operationId`, `action`, `payload`) devolviendo recibo individual (`applied \| conflict \| rejected`). |
-| `GET /v1/sync/stream` | `inventory_read` | Canal SSE opcional que notifica disponibilidad de nuevos cambios sin enviar payloads sensibles por el stream. |
+| `GET /v1/sync/stream` | `inventory_read` | Canal SSE opcional (`text/event-stream`) con soporte de `Last-Event-ID`/`?cursor=`, heartbeat (`: keepalive`), eventos `sync_changed` (`{"cursor": <seq>}`) sin payloads sensibles y cierre `event: revoked` ante revocación de permisos. |
+| `POST /v1/sync/conflicts/{operationId}/resolve` | `inventory_manage` (*human-only*) | Resuelve manualmente un recibo `conflict`/`rejected` (`retry` con `replacementOperationId` opcional o `discard` + `note`) y actualiza `pendingReviewCount` en `/v1/alerts/summary`. |
 
 **Ejemplo de `POST /v1/sync/operations`:**
 

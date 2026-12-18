@@ -38,6 +38,9 @@ type RecordMovementInput struct {
 	Currency         *string
 	Reason           *string
 	RFIDTagID        *uuid.UUID
+	RestockOrderID   *uuid.UUID
+	CycleCountID     *uuid.UUID
+	ScanSessionID    *uuid.UUID
 	OperationID      *uuid.UUID
 	OccurredAt       *time.Time
 }
@@ -195,8 +198,17 @@ func (s *MovementService) prepareRecordMovement(
 	if in.RFIDTagID != nil && !domain.IsValidUUIDv7(*in.RFIDTagID) {
 		return preparedMovement{}, fmt.Errorf("%w: rfidTagId must be a valid UUIDv7", domain.ErrValidation)
 	}
+	if in.RestockOrderID != nil && !domain.IsValidUUIDv7(*in.RestockOrderID) {
+		return preparedMovement{}, fmt.Errorf("%w: restockOrderId must be a valid UUIDv7", domain.ErrValidation)
+	}
+	if in.CycleCountID != nil && !domain.IsValidUUIDv7(*in.CycleCountID) {
+		return preparedMovement{}, fmt.Errorf("%w: cycleCountId must be a valid UUIDv7", domain.ErrValidation)
+	}
+	if in.ScanSessionID != nil && !domain.IsValidUUIDv7(*in.ScanSessionID) {
+		return preparedMovement{}, fmt.Errorf("%w: scanSessionId must be a valid UUIDv7", domain.ErrValidation)
+	}
 
-	requiredReq, err := movementAccessRequirement(in.MovementKind)
+	requiredReq, err := movementAccessRequirement(in)
 	if err != nil {
 		return preparedMovement{}, err
 	}
@@ -445,6 +457,9 @@ func (s *MovementService) execRecordMovementTx(
 		Currency:           normalizedCurrency,
 		Reason:             normalizedReason,
 		RFIDTagID:          in.RFIDTagID,
+		RestockOrderID:     in.RestockOrderID,
+		CycleCountID:       in.CycleCountID,
+		ScanSessionID:      in.ScanSessionID,
 		ActorUserID:        actorUserID,
 		IntegrationTokenID: integrationTokenID,
 		OperationID:        in.OperationID,
@@ -772,47 +787,6 @@ func (s *MovementService) execRecordMovementTx(
 		updatedBalances = append(updatedBalances, savedBal)
 	}
 
-	// Emit sync_change_log and audit_events inside the same transaction.
-	var maxSeq int64
-	for _, sb := range updatedBalances {
-		seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "stock_balance", item.ID, "upsert", sb, now)
-		if err != nil {
-			return domain.RecordMovementResult{}, 0, fmt.Errorf("append stock_balance sync change: %w", err)
-		}
-		if seq > maxSeq {
-			maxSeq = seq
-		}
-	}
-	for _, b := range touchedBatches {
-		syncBatch := b
-		syncBatch.ExpiryBand = ""
-		seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "batch", syncBatch.ID, "upsert", syncBatch, now)
-		if err != nil {
-			return domain.RecordMovementResult{}, 0, fmt.Errorf("append batch sync change: %w", err)
-		}
-		if seq > maxSeq {
-			maxSeq = seq
-		}
-	}
-	if updatedItem != nil {
-		seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "item", updatedItem.ID, "upsert", *updatedItem, now)
-		if err != nil {
-			return domain.RecordMovementResult{}, 0, fmt.Errorf("append item sync change: %w", err)
-		}
-		if seq > maxSeq {
-			maxSeq = seq
-		}
-	}
-	for _, m := range movements {
-		seq, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "inventory", "inventory_movement", m.ID, "upsert", m, now)
-		if err != nil {
-			return domain.RecordMovementResult{}, 0, fmt.Errorf("append movement sync change: %w", err)
-		}
-		if seq > maxSeq {
-			maxSeq = seq
-		}
-	}
-
 	meta := map[string]any{
 		"itemId":        item.ID.String(),
 		"locationId":    in.LocationID.String(),
@@ -823,6 +797,15 @@ func (s *MovementService) execRecordMovementTx(
 	}
 	if in.TargetLocationID != nil {
 		meta["targetLocationId"] = in.TargetLocationID.String()
+	}
+	if in.RestockOrderID != nil {
+		meta["restockOrderId"] = in.RestockOrderID.String()
+	}
+	if in.CycleCountID != nil {
+		meta["cycleCountId"] = in.CycleCountID.String()
+	}
+	if in.ScanSessionID != nil {
+		meta["scanSessionId"] = in.ScanSessionID.String()
 	}
 	if in.OperationID != nil {
 		meta["operationId"] = in.OperationID.String()
@@ -839,6 +822,47 @@ func (s *MovementService) execRecordMovementTx(
 		OccurredAt:         now,
 	}); err != nil {
 		return domain.RecordMovementResult{}, 0, fmt.Errorf("record audit event: %w", err)
+	}
+
+	// Emit sync_change_log inside the same transaction (or defer to outer orchestrator collector).
+	var maxSeq int64
+	for _, sb := range updatedBalances {
+		seq, err := emitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "stock_balance", item.ID, "upsert", sb, now)
+		if err != nil {
+			return domain.RecordMovementResult{}, 0, fmt.Errorf("append stock_balance sync change: %w", err)
+		}
+		if seq > maxSeq {
+			maxSeq = seq
+		}
+	}
+	for _, b := range touchedBatches {
+		syncBatch := b
+		syncBatch.ExpiryBand = ""
+		seq, err := emitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "batch", syncBatch.ID, "upsert", syncBatch, now)
+		if err != nil {
+			return domain.RecordMovementResult{}, 0, fmt.Errorf("append batch sync change: %w", err)
+		}
+		if seq > maxSeq {
+			maxSeq = seq
+		}
+	}
+	if updatedItem != nil {
+		seq, err := emitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "item", updatedItem.ID, "upsert", *updatedItem, now)
+		if err != nil {
+			return domain.RecordMovementResult{}, 0, fmt.Errorf("append item sync change: %w", err)
+		}
+		if seq > maxSeq {
+			maxSeq = seq
+		}
+	}
+	for _, m := range movements {
+		seq, err := emitSyncChange(ctx, tx, s.repo, workspaceID, "inventory", "inventory_movement", m.ID, "upsert", m, now)
+		if err != nil {
+			return domain.RecordMovementResult{}, 0, fmt.Errorf("append movement sync change: %w", err)
+		}
+		if seq > maxSeq {
+			maxSeq = seq
+		}
 	}
 
 	result := domain.RecordMovementResult{
@@ -1211,6 +1235,9 @@ func computeMovementRequestHash(
 		Currency         *string              `json:"currency,omitempty"`
 		Reason           *string              `json:"reason,omitempty"`
 		RFIDTagID        *uuid.UUID           `json:"rfidTagId,omitempty"`
+		RestockOrderID   *uuid.UUID           `json:"restockOrderId,omitempty"`
+		CycleCountID     *uuid.UUID           `json:"cycleCountId,omitempty"`
+		ScanSessionID    *uuid.UUID           `json:"scanSessionId,omitempty"`
 	}{
 		ItemID:           in.ItemID,
 		LocationID:       in.LocationID,
@@ -1227,6 +1254,9 @@ func computeMovementRequestHash(
 		Currency:         currency,
 		Reason:           reason,
 		RFIDTagID:        in.RFIDTagID,
+		RestockOrderID:   in.RestockOrderID,
+		CycleCountID:     in.CycleCountID,
+		ScanSessionID:    in.ScanSessionID,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -1247,8 +1277,27 @@ func verifyLockedLocation(statuses map[uuid.UUID]domain.RecordStatus, locationID
 	return nil
 }
 
-func movementAccessRequirement(kind domain.MovementKind) (wsdomain.AccessRequirement, error) {
-	switch kind {
+func movementAccessRequirement(in RecordMovementInput) (wsdomain.AccessRequirement, error) {
+	if in.ScanSessionID != nil {
+		// External RFID scan sessions permit human inventory_use or integration scope rfid:ingest,
+		// while rejecting direct transfer_in or unknown movement kinds.
+		if in.MovementKind == domain.MovementTransferIn {
+			return wsdomain.AccessRequirement{}, fmt.Errorf("%w: transfer_in cannot be recorded directly; use transfer_out with targetLocationId", domain.ErrValidation)
+		}
+		if !in.MovementKind.Valid() {
+			return wsdomain.AccessRequirement{}, fmt.Errorf("%w: unsupported movementKind %q", domain.ErrValidation, in.MovementKind)
+		}
+		return wsdomain.AccessRequirement{
+			AnyOf: []wsdomain.AccessRequirement{
+				useAccessReq,
+				{IntegrationScope: wsdomain.ScopeRFIDIngest},
+			},
+		}, nil
+	}
+	if in.CycleCountID != nil && in.MovementKind == domain.MovementCycleCountAdjustment {
+		return useAccessReq, nil
+	}
+	switch in.MovementKind {
 	case domain.MovementPurchaseIn, domain.MovementUsageOut, domain.MovementSaleOut,
 		domain.MovementTransferOut, domain.MovementReturnIn:
 		return useAccessReq, nil
@@ -1258,7 +1307,7 @@ func movementAccessRequirement(kind domain.MovementKind) (wsdomain.AccessRequire
 	case domain.MovementTransferIn:
 		return wsdomain.AccessRequirement{}, fmt.Errorf("%w: transfer_in cannot be recorded directly; use transfer_out with targetLocationId", domain.ErrValidation)
 	default:
-		return wsdomain.AccessRequirement{}, fmt.Errorf("%w: unsupported movementKind %q", domain.ErrValidation, kind)
+		return wsdomain.AccessRequirement{}, fmt.Errorf("%w: unsupported movementKind %q", domain.ErrValidation, in.MovementKind)
 	}
 }
 

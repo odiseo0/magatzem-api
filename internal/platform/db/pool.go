@@ -8,10 +8,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-var urlCredsPattern = regexp.MustCompile(`://[^/\s@]+@`)
+var (
+	urlCredsPattern      = regexp.MustCompile(`://[^/\s@]+@`)
+	libpqPasswordPattern = regexp.MustCompile(`(?i)\bpassword\s*=\s*(?:'[^']*'|[^\s]+)`)
+)
 
 func redactURLCredentials(s string) string {
-	return urlCredsPattern.ReplaceAllString(s, "://[REDACTED]@")
+	s = urlCredsPattern.ReplaceAllString(s, "://[REDACTED]@")
+	return libpqPasswordPattern.ReplaceAllString(s, "password=[REDACTED]")
 }
 
 // NewPool creates a configured pgxpool.Pool and verifies connectivity via Ping.

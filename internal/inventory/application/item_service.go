@@ -128,6 +128,7 @@ type ItemService struct {
 	repo       *repository.PostgresRepository
 	audit      AuditRecorder
 	authorizer WorkspaceAuthorizer
+	media      MediaValidator
 	now        func() time.Time
 }
 
@@ -152,6 +153,26 @@ func (s *ItemService) WithClock(fn func() time.Time) {
 	if fn != nil {
 		s.now = fn
 	}
+}
+
+// WithMediaValidator injects an optional MediaValidator (typically backed by internal/media)
+// so photoMediaId readiness checks run through the media component's public application interface.
+func (s *ItemService) WithMediaValidator(mv MediaValidator) {
+	s.media = mv
+}
+
+func (s *ItemService) ensureMediaReadyTx(ctx context.Context, tx db.DBTX, workspaceID, mediaID uuid.UUID) error {
+	if s.media != nil {
+		return s.media.EnsureReadyMediaTx(ctx, tx, workspaceID, mediaID)
+	}
+	ready, err := s.repo.CheckMediaReady(ctx, tx, workspaceID, mediaID)
+	if err != nil {
+		return fmt.Errorf("check photo media: %w", err)
+	}
+	if !ready {
+		return domain.ErrMediaNotConfirmed
+	}
+	return nil
 }
 
 // List returns paginated catalog items matching in inside a repeatable-read snapshot.
@@ -271,7 +292,7 @@ func (s *ItemService) Lookup(
 			}
 			res = domain.ItemLookupResult{
 				Item:         item,
-				MatchedBy:    "item_qr_token",
+				MatchedBy:    domain.ItemLookupMatchItemQRToken,
 				FactorToBase: 1,
 			}
 			return nil
@@ -518,12 +539,8 @@ func (s *ItemService) execCreateItemTx(
 	}
 
 	if candidate.PhotoMediaID != nil {
-		ready, err := s.repo.CheckMediaReady(ctx, tx, workspaceID, *candidate.PhotoMediaID)
-		if err != nil {
-			return domain.ItemWithUOMs{}, 0, fmt.Errorf("check photo media: %w", err)
-		}
-		if !ready {
-			return domain.ItemWithUOMs{}, 0, domain.ErrMediaNotConfirmed
+		if err := s.ensureMediaReadyTx(ctx, tx, workspaceID, *candidate.PhotoMediaID); err != nil {
+			return domain.ItemWithUOMs{}, 0, err
 		}
 	}
 
@@ -704,12 +721,8 @@ func (s *ItemService) execUpdateItemTx(
 	}
 
 	if in.PhotoMediaID.Set && in.PhotoMediaID.Value != nil && (current.PhotoMediaID == nil || *current.PhotoMediaID != *in.PhotoMediaID.Value) {
-		ready, err := s.repo.CheckMediaReady(ctx, tx, workspaceID, *in.PhotoMediaID.Value)
-		if err != nil {
-			return domain.ItemWithUOMs{}, 0, fmt.Errorf("check photo media: %w", err)
-		}
-		if !ready {
-			return domain.ItemWithUOMs{}, 0, domain.ErrMediaNotConfirmed
+		if err := s.ensureMediaReadyTx(ctx, tx, workspaceID, *in.PhotoMediaID.Value); err != nil {
+			return domain.ItemWithUOMs{}, 0, err
 		}
 	}
 
@@ -1089,10 +1102,7 @@ func (s *ItemService) reconcileItemUOMs(
 		}
 	}
 	cleared := make(map[uuid.UUID]bool)
-	for i, c := range candidates {
-		if matchedTargetForIdx[i] == nil {
-			continue
-		}
+	for _, c := range candidates {
 		if ownerID, ok := oldCodes[strings.ToLower(c.UOMCode)]; ok && ownerID != c.ID && !cleared[ownerID] {
 			if err := s.repo.ClearItemUOMUniqueKeys(ctx, tx, workspaceID, ownerID); err != nil {
 				return nil, nil, fmt.Errorf("clear colliding uom keys: %w", err)

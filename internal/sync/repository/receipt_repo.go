@@ -10,10 +10,15 @@ import (
 
 // StoredOperationReceipt holds a persisted sync_operation_receipts row.
 type StoredOperationReceipt struct {
-	Action       string
-	Status       string
-	ErrorCode    *string
-	ResponseJSON []byte
+	Action                 string
+	Status                 string
+	ErrorCode              *string
+	ResponseJSON           []byte
+	ResolvedAt             *time.Time
+	ResolutionKind         *string
+	ResolutionNote         *string
+	ResolvedByUserID       *uuid.UUID
+	ReplacementOperationID *uuid.UUID
 }
 
 // LockOperationIdempotency acquires a transaction-scoped advisory lock on (workspaceID, operationID)
@@ -36,10 +41,34 @@ func (r *PostgresRepository) GetOperationReceipt(
 ) (StoredOperationReceipt, error) {
 	var rec StoredOperationReceipt
 	err := q.QueryRow(ctx, `
-		SELECT action, status, error_code, response_json
+		SELECT action, status, error_code, response_json,
+		       resolved_at, resolution_kind, resolution_note, resolved_by_user_id, replacement_operation_id
 		FROM magatzem.sync_operation_receipts
 		WHERE workspace_id = $1 AND operation_id = $2
-	`, workspaceID, operationID).Scan(&rec.Action, &rec.Status, &rec.ErrorCode, &rec.ResponseJSON)
+	`, workspaceID, operationID).Scan(
+		&rec.Action, &rec.Status, &rec.ErrorCode, &rec.ResponseJSON,
+		&rec.ResolvedAt, &rec.ResolutionKind, &rec.ResolutionNote, &rec.ResolvedByUserID, &rec.ReplacementOperationID,
+	)
+	return rec, err
+}
+
+// GetOperationReceiptForUpdate locks and returns a sync_operation_receipts row within workspaceID.
+func (r *PostgresRepository) GetOperationReceiptForUpdate(
+	ctx context.Context,
+	q db.DBTX,
+	workspaceID, operationID uuid.UUID,
+) (StoredOperationReceipt, error) {
+	var rec StoredOperationReceipt
+	err := q.QueryRow(ctx, `
+		SELECT action, status, error_code, response_json,
+		       resolved_at, resolution_kind, resolution_note, resolved_by_user_id, replacement_operation_id
+		FROM magatzem.sync_operation_receipts
+		WHERE workspace_id = $1 AND operation_id = $2
+		FOR UPDATE
+	`, workspaceID, operationID).Scan(
+		&rec.Action, &rec.Status, &rec.ErrorCode, &rec.ResponseJSON,
+		&rec.ResolvedAt, &rec.ResolutionKind, &rec.ResolutionNote, &rec.ResolvedByUserID, &rec.ReplacementOperationID,
+	)
 	return rec, err
 }
 
@@ -59,4 +88,44 @@ func (r *PostgresRepository) InsertOperationReceipt(
 		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
 	`, workspaceID, operationID, action, status, errorCode, string(responseJSON), createdAt)
 	return err
+}
+
+// ResolveOperationReceipt stamps manual resolution metadata on a conflict/rejected receipt row.
+func (r *PostgresRepository) ResolveOperationReceipt(
+	ctx context.Context,
+	q db.DBTX,
+	workspaceID, operationID uuid.UUID,
+	resolutionKind string,
+	resolutionNote *string,
+	resolvedByUserID uuid.UUID,
+	replacementOperationID *uuid.UUID,
+	resolvedAt time.Time,
+) error {
+	_, err := q.Exec(ctx, `
+		UPDATE magatzem.sync_operation_receipts
+		SET resolved_at = $3,
+		    resolution_kind = $4,
+		    resolution_note = $5,
+		    resolved_by_user_id = $6,
+		    replacement_operation_id = $7
+		WHERE workspace_id = $1 AND operation_id = $2
+	`, workspaceID, operationID, resolvedAt, resolutionKind, resolutionNote, resolvedByUserID, replacementOperationID)
+	return err
+}
+
+// CountUnresolvedConflicts returns the workspace's live count of unresolved conflict/rejected receipts.
+func (r *PostgresRepository) CountUnresolvedConflicts(
+	ctx context.Context,
+	q db.DBTX,
+	workspaceID uuid.UUID,
+) (int, error) {
+	var cnt int
+	err := q.QueryRow(ctx, `
+		SELECT COUNT(*)::int
+		FROM magatzem.sync_operation_receipts
+		WHERE workspace_id = $1
+		  AND status IN ('conflict', 'rejected')
+		  AND resolved_at IS NULL
+	`, workspaceID).Scan(&cnt)
+	return cnt, err
 }

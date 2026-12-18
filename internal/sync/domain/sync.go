@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	invdomain "github.com/odiseo0/magatzem-api/internal/inventory/domain"
+	rfiddomain "github.com/odiseo0/magatzem-api/internal/rfid/domain"
 	wsdomain "github.com/odiseo0/magatzem-api/internal/workspaces/domain"
 )
 
@@ -25,8 +26,11 @@ const (
 )
 
 var (
-	ErrValidation = errors.New("sync validation error")
-	ErrForbidden  = errors.New("sync permission forbidden")
+	ErrValidation    = errors.New("sync validation error")
+	ErrForbidden     = errors.New("sync permission forbidden")
+	ErrNotFound      = errors.New("sync resource not found")
+	ErrConflict      = errors.New("sync conflict error")
+	ErrUnprocessable = errors.New("sync unprocessable error")
 )
 
 // ReceiptStatus identifies the outcome persisted for an idempotent sync operation.
@@ -51,6 +55,16 @@ const (
 	ActionQuarantineBatch = "QuarantineBatch"
 	ActionReleaseBatch    = "ReleaseBatch"
 
+	ActionApplyStarterTemplate = "ApplyStarterTemplate"
+	ActionSubmitCycleCount     = "SubmitCycleCount"
+	ActionCreateIncident       = "CreateIncident"
+	ActionResolveIncident      = "ResolveIncident"
+	ActionUpsertRestockOrder   = "UpsertRestockOrder"
+	ActionSendRestockOrder     = "SendRestockOrder"
+	ActionReceiveRestockOrder  = "ReceiveRestockOrder"
+	ActionRegisterRfidTag      = "RegisterRfidTag"
+	ActionUpdateRfidTag        = "UpdateRfidTag"
+
 	ActionSetMemberPermissions         = "SetMemberPermissions"
 	ActionCreateIntegrationToken       = "CreateIntegrationToken"
 	ActionRevokeIntegrationToken       = "RevokeIntegrationToken"
@@ -65,6 +79,27 @@ func IsSupportedPhase1Action(action string) bool {
 		ActionCreateSupplier, ActionUpdateSupplier,
 		ActionCreateItem, ActionUpdateItem, ActionUpsertItemUom,
 		ActionRecordMovement, ActionQuarantineBatch, ActionReleaseBatch:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsSupportedSyncAction reports whether action is supported via POST /v1/sync/operations (Phase 1 + Phase 2).
+func IsSupportedSyncAction(action string) bool {
+	if IsSupportedPhase1Action(action) {
+		return true
+	}
+	switch strings.TrimSpace(action) {
+	case ActionApplyStarterTemplate,
+		ActionSubmitCycleCount,
+		ActionCreateIncident,
+		ActionResolveIncident,
+		ActionUpsertRestockOrder,
+		ActionSendRestockOrder,
+		ActionReceiveRestockOrder,
+		ActionRegisterRfidTag,
+		ActionUpdateRfidTag:
 		return true
 	default:
 		return false
@@ -87,15 +122,21 @@ func IsOnlineOnlyAction(action string) bool {
 
 // SyncSnapshot is the consistent REPEATABLE READ state downloaded by offline-first clients.
 type SyncSnapshot struct {
-	Cursor        int64                     `json:"cursor"`
-	GeneratedAt   time.Time                 `json:"generatedAt"`
-	Workspace     wsdomain.WorkspaceContext `json:"workspace"`
-	Locations     []invdomain.Location      `json:"locations"`
-	Suppliers     []invdomain.Supplier      `json:"suppliers"`
-	Items         []invdomain.Item          `json:"items"`
-	ItemUOMs      []invdomain.ItemUOM       `json:"itemUoms"`
-	StockBalances []invdomain.StockBalance  `json:"stockBalances"`
-	Batches       []invdomain.Batch         `json:"batches"`
+	Cursor            int64                        `json:"cursor"`
+	GeneratedAt       time.Time                    `json:"generatedAt"`
+	Workspace         wsdomain.WorkspaceContext    `json:"workspace"`
+	Locations         []invdomain.Location         `json:"locations"`
+	Suppliers         []invdomain.Supplier         `json:"suppliers"`
+	Items             []invdomain.Item             `json:"items"`
+	ItemUOMs          []invdomain.ItemUOM          `json:"itemUoms"`
+	StockBalances     []invdomain.StockBalance     `json:"stockBalances"`
+	Batches           []invdomain.Batch            `json:"batches"`
+	RFIDTags          []rfiddomain.RFIDTag         `json:"rfidTags"`
+	Movements         []invdomain.Movement         `json:"movements"`
+	RestockOrders     []invdomain.RestockOrder     `json:"restockOrders"`
+	RestockOrderItems []invdomain.RestockOrderItem `json:"restockOrderItems"`
+	CycleCounts       []invdomain.CycleCount       `json:"cycleCounts"`
+	Incidents         []invdomain.Incident         `json:"incidents"`
 }
 
 // SyncChange represents a single ordered delta entry from magatzem.sync_change_log.
@@ -111,10 +152,38 @@ type SyncChange struct {
 
 // SyncChangesResult carries paginated incremental deltas from GET /v1/sync/changes.
 type SyncChangesResult struct {
-	Cursor     int64        `json:"cursor"`
-	NextCursor int64        `json:"nextCursor"`
-	HasMore    bool         `json:"hasMore"`
-	Changes    []SyncChange `json:"changes"`
+	Cursor           int64        `json:"cursor"`
+	NextCursor       int64        `json:"nextCursor"`
+	HasMore          bool         `json:"hasMore"`
+	RequiresSnapshot bool         `json:"requiresSnapshot"`
+	Changes          []SyncChange `json:"changes"`
+}
+
+// ResolutionKind identifies how an escalated sync conflict receipt was resolved.
+type ResolutionKind string
+
+const (
+	ResolutionRetry   ResolutionKind = "retry"
+	ResolutionDiscard ResolutionKind = "discard"
+)
+
+// Valid reports whether k is a supported sync conflict resolution kind.
+func (k ResolutionKind) Valid() bool {
+	return k == ResolutionRetry || k == ResolutionDiscard
+}
+
+// ResolveConflictResult is returned by POST /v1/sync/conflicts/{operationId}/resolve.
+type ResolveConflictResult struct {
+	OperationID            uuid.UUID      `json:"operationId"`
+	Action                 string         `json:"action"`
+	Status                 ReceiptStatus  `json:"status"`
+	ResolutionKind         ResolutionKind `json:"resolution"`
+	ResolutionNote         *string        `json:"note,omitempty"`
+	ResolvedByUserID       uuid.UUID      `json:"resolvedByUserId"`
+	ResolvedAt             time.Time      `json:"resolvedAt"`
+	ReplacementOperationID *uuid.UUID     `json:"replacementOperationId,omitempty"`
+	PendingReviewCount     int            `json:"pendingReviewCount"`
+	IdempotentReplay       bool           `json:"-"`
 }
 
 // OperationEnvelope represents one client-submitted offline operation in POST /v1/sync/operations.

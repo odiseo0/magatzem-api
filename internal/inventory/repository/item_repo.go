@@ -378,7 +378,7 @@ func (r *PostgresRepository) LookupItemByBarcode(
 	if err == nil {
 		return domain.ItemLookupResult{
 			Item:         item,
-			MatchedBy:    "item_barcode",
+			MatchedBy:    domain.ItemLookupMatchItemBarcode,
 			FactorToBase: 1,
 		}, nil
 	}
@@ -454,7 +454,7 @@ func (r *PostgresRepository) LookupItemByBarcode(
 	}
 	return domain.ItemLookupResult{
 		Item:         matchedItem,
-		MatchedBy:    "uom_barcode",
+		MatchedBy:    domain.ItemLookupMatchUOMBarcode,
 		MatchedUOM:   &uom,
 		FactorToBase: uom.FactorToBase,
 	}, nil

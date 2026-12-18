@@ -34,17 +34,61 @@ func (c DatabaseConfig) String() string {
 	return fmt.Sprintf("DatabaseConfig{DatabaseURL:[REDACTED] DBMaxConns:%d DBMinConns:%d}", c.DBMaxConns, c.DBMinConns)
 }
 
+// GarageConfig holds optional Garage S3 object-storage settings.
+// When Enabled is false in local development, /v1/media/* returns a controlled 503 error.
+type GarageConfig struct {
+	Enabled            bool
+	Endpoint           string
+	Region             string
+	Bucket             string
+	AccessKeyID        string
+	SecretAccessKey    string
+	UsePathStyle       bool
+	PresignUploadTTL   time.Duration
+	PresignDownloadTTL time.Duration
+}
+
+// LogValue redacts Garage S3 credentials when logged with slog.
+func (c GarageConfig) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Bool("enabled", c.Enabled),
+		slog.String("endpoint", c.Endpoint),
+		slog.String("region", c.Region),
+		slog.String("bucket", c.Bucket),
+		slog.String("access_key_id", redactIfSet(c.AccessKeyID)),
+		slog.String("secret_access_key", redactIfSet(c.SecretAccessKey)),
+		slog.Bool("use_path_style", c.UsePathStyle),
+		slog.Duration("presign_upload_ttl", c.PresignUploadTTL),
+		slog.Duration("presign_download_ttl", c.PresignDownloadTTL),
+	)
+}
+
+// String redacts Garage S3 credentials.
+func (c GarageConfig) String() string {
+	return fmt.Sprintf("GarageConfig{Enabled:%t Endpoint:%s Region:%s Bucket:%s AccessKeyID:%s SecretAccessKey:%s UsePathStyle:%t}",
+		c.Enabled, c.Endpoint, c.Region, c.Bucket, redactIfSet(c.AccessKeyID), redactIfSet(c.SecretAccessKey), c.UsePathStyle)
+}
+
+func redactIfSet(v string) string {
+	if v == "" {
+		return ""
+	}
+	return "[REDACTED]"
+}
+
 // Config holds typed runtime settings for the HTTP API server.
 type Config struct {
 	DatabaseURL           string
 	HTTPAddr              string
 	AuthentikIssuerURL    string
 	AuthentikAudience     string
+	AuthentikClientID     string
 	AuthentikJWKSURL      string
 	AuthentikUserInfoURL  string
 	AuthentikJWKSCacheTTL time.Duration
 	AuthentikClockSkew    time.Duration
 	AuthentikHTTPTimeout  time.Duration
+	Garage                GarageConfig
 	LogLevel              slog.Level
 	HTTPReadHeaderTimeout time.Duration
 	HTTPReadTimeout       time.Duration
@@ -63,11 +107,13 @@ func (c Config) LogValue() slog.Value {
 		slog.String("http_addr", c.HTTPAddr),
 		slog.String("authentik_issuer_url", c.AuthentikIssuerURL),
 		slog.String("authentik_audience", c.AuthentikAudience),
+		slog.String("authentik_client_id", c.AuthentikClientID),
 		slog.String("authentik_jwks_url", c.AuthentikJWKSURL),
 		slog.String("authentik_userinfo_url", c.AuthentikUserInfoURL),
 		slog.Duration("authentik_jwks_cache_ttl", c.AuthentikJWKSCacheTTL),
 		slog.Duration("authentik_clock_skew", c.AuthentikClockSkew),
 		slog.Duration("authentik_http_timeout", c.AuthentikHTTPTimeout),
+		slog.Any("garage", c.Garage),
 		slog.String("log_level", c.LogLevel.String()),
 		slog.Duration("http_read_header_timeout", c.HTTPReadHeaderTimeout),
 		slog.Duration("http_read_timeout", c.HTTPReadTimeout),
@@ -81,8 +127,8 @@ func (c Config) LogValue() slog.Value {
 
 // String redacts sensitive credentials.
 func (c Config) String() string {
-	return fmt.Sprintf("Config{HTTPAddr:%s LogLevel:%s AuthentikIssuerURL:%s AuthentikAudience:%s DatabaseURL:[REDACTED]}",
-		c.HTTPAddr, c.LogLevel.String(), c.AuthentikIssuerURL, c.AuthentikAudience)
+	return fmt.Sprintf("Config{HTTPAddr:%s LogLevel:%s AuthentikIssuerURL:%s AuthentikAudience:%s AuthentikClientID:%s Garage:%s DatabaseURL:[REDACTED]}",
+		c.HTTPAddr, c.LogLevel.String(), c.AuthentikIssuerURL, c.AuthentikAudience, c.AuthentikClientID, c.Garage.String())
 }
 
 type envLookup func(key string) (string, bool)
@@ -125,6 +171,11 @@ func Load() (Config, error) {
 	}
 	if authentikAudience == "" {
 		return Config{}, errors.New("AUTHENTIK_AUDIENCE is required")
+	}
+
+	authentikClientID := authentikAudience
+	if v, ok := lookup("AUTHENTIK_CLIENT_ID"); ok && strings.TrimSpace(v) != "" {
+		authentikClientID = strings.TrimSpace(v)
 	}
 
 	authentikJWKSURL := ""
@@ -186,16 +237,23 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	garageCfg, err := loadGarageFromEnv(lookup)
+	if err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		DatabaseURL:           dbCfg.DatabaseURL,
 		HTTPAddr:              httpAddr,
 		AuthentikIssuerURL:    authentikIssuerURL,
 		AuthentikAudience:     authentikAudience,
+		AuthentikClientID:     authentikClientID,
 		AuthentikJWKSURL:      authentikJWKSURL,
 		AuthentikUserInfoURL:  authentikUserInfoURL,
 		AuthentikJWKSCacheTTL: jwksCacheTTL,
 		AuthentikClockSkew:    clockSkew,
 		AuthentikHTTPTimeout:  authentikHTTPTimeout,
+		Garage:                garageCfg,
 		LogLevel:              logLevel,
 		HTTPReadHeaderTimeout: readHeaderTimeout,
 		HTTPReadTimeout:       readTimeout,
@@ -241,10 +299,94 @@ func loadDatabaseFromEnv(lookup envLookup) (DatabaseConfig, error) {
 	}, nil
 }
 
+func loadGarageFromEnv(lookup envLookup) (GarageConfig, error) {
+	trimEnv := func(key string) string {
+		if v, ok := lookup(key); ok {
+			return strings.TrimSpace(v)
+		}
+		return ""
+	}
+	endpoint := trimEnv("GARAGE_ENDPOINT")
+	region := trimEnv("GARAGE_REGION")
+	if region == "" {
+		region = "garage"
+	}
+	bucket := trimEnv("GARAGE_BUCKET")
+	accessKey := trimEnv("GARAGE_ACCESS_KEY_ID")
+	secretKey := trimEnv("GARAGE_SECRET_ACCESS_KEY")
+
+	usePathStyle, err := parseBoolEnv(lookup, "GARAGE_USE_PATH_STYLE", true)
+	if err != nil {
+		return GarageConfig{}, err
+	}
+	uploadTTL, err := parseDurationEnv(lookup, "GARAGE_PRESIGN_UPLOAD_TTL", 15*time.Minute)
+	if err != nil {
+		return GarageConfig{}, err
+	}
+	downloadTTL, err := parseDurationEnv(lookup, "GARAGE_PRESIGN_DOWNLOAD_TTL", 15*time.Minute)
+	if err != nil {
+		return GarageConfig{}, err
+	}
+
+	anySet := endpoint != "" || bucket != "" || accessKey != "" || secretKey != ""
+	if !anySet {
+		return GarageConfig{
+			Enabled:            false,
+			Region:             region,
+			UsePathStyle:       usePathStyle,
+			PresignUploadTTL:   uploadTTL,
+			PresignDownloadTTL: downloadTTL,
+		}, nil
+	}
+
+	if endpoint == "" {
+		return GarageConfig{}, errors.New("GARAGE_ENDPOINT is required when Garage is configured")
+	}
+	if err := validateHTTPURL("GARAGE_ENDPOINT", endpoint); err != nil {
+		return GarageConfig{}, err
+	}
+	if bucket == "" {
+		return GarageConfig{}, errors.New("GARAGE_BUCKET is required when Garage is configured")
+	}
+	if accessKey == "" {
+		return GarageConfig{}, errors.New("GARAGE_ACCESS_KEY_ID is required when Garage is configured")
+	}
+	if secretKey == "" {
+		return GarageConfig{}, errors.New("GARAGE_SECRET_ACCESS_KEY is required when Garage is configured")
+	}
+
+	return GarageConfig{
+		Enabled:            true,
+		Endpoint:           strings.TrimRight(endpoint, "/"),
+		Region:             region,
+		Bucket:             bucket,
+		AccessKeyID:        accessKey,
+		SecretAccessKey:    secretKey,
+		UsePathStyle:       usePathStyle,
+		PresignUploadTTL:   uploadTTL,
+		PresignDownloadTTL: downloadTTL,
+	}, nil
+}
+
+func parseBoolEnv(lookup envLookup, key string, fallback bool) (bool, error) {
+	raw, ok := lookup(key)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return fallback, nil
+	}
+	b, err := strconv.ParseBool(strings.TrimSpace(raw))
+	if err != nil {
+		return false, fmt.Errorf("%s must be a valid boolean", key)
+	}
+	return b, nil
+}
+
 func validateHTTPURL(key, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("%s must be a valid http or https URL", key)
+	}
+	if u.User != nil {
+		return fmt.Errorf("%s must not contain embedded credentials", key)
 	}
 	return nil
 }

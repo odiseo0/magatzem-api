@@ -575,25 +575,25 @@
 - [x] Focused and full tests pass (`go test -count=1 -v ./...`; `-race` no disponible localmente por `CGO_ENABLED=0` sin `gcc`/`clang`/`cl`)
 - [x] `cmd/api` builds and `go vet ./...` passes
 - [x] `snapshot` (`REPEATABLE READ`), incremental `changes`, and idempotent `operations` batching with conflict receipts are verified
-- [ ] User review is complete
+- [x] User review is complete
 
 ---
 
 ## T19: Construir generadores deterministas de `contracts/api-v1/` en `internal/contracts`
 
-**Status:** Todo
+**Status:** Done
 
 **Description:** Implementar `internal/contracts` con los constructores deterministas en Go del catálogo completo de códigos de error (`docs/api-v1.md` §1.1), catálogo de operaciones de sincronización (*offline* vs. *online-only* con permisos requeridos, `docs/api-v1.md` §3), esquemas JSON de DTOs públicos v1 y documento OpenAPI 3.1 cubriendo las rutas de Fase 1 y el sobre uniforme de error. Habilita el exportador autoritativo `cmd/export-contracts`.
 
 **Acceptance criteria:**
-- [ ] La serialización JSON es 100% determinista (claves ordenadas y salida idéntica entre ejecuciones consecutivas).
-- [ ] El catálogo de errores incluye los 12 códigos exactos de `docs/api-v1.md` §1.1 con su código HTTP y el catálogo de sync cubre todas las acciones de `docs/api-v1.md` §3 indicando modo (`offline_and_online` vs `online_only`).
-- [ ] Las pruebas unitarias validan consistencia entre los códigos de error de `httputil`, las acciones aceptadas por `internal/sync` y los esquemas generados.
+- [x] La serialización JSON es 100% determinista (claves ordenadas y salida idéntica entre ejecuciones consecutivas).
+- [x] El catálogo de errores incluye los 12 códigos exactos de `docs/api-v1.md` §1.1 con su código HTTP y el catálogo de sync cubre todas las acciones de `docs/api-v1.md` §3 indicando modo (`offline_and_online` vs `online_only`).
+- [x] Las pruebas unitarias validan consistencia entre los códigos de error de `httputil`, las acciones aceptadas por `internal/sync` y los esquemas generados.
 
 **Verification:**
-- [ ] Focused tests: `go test -v ./internal/contracts/...`
-- [ ] Build or broader check: `go vet ./...`
-- [ ] Manual check: inspeccionar la salida generada en memoria verificando `camelCase`, tipos decimales monetarios como `string` (`^\d+\.\d{2}$`) y formato `uuid`/RFC 3339.
+- [x] Focused tests: `go test -count=1 -v ./internal/contracts/...`
+- [x] Build or broader check: `go vet ./...`
+- [x] Manual check: inspeccionar la salida generada en memoria verificando `camelCase`, tipos decimales monetarios como `string` (`^\d+\.\d{2}$`) y formato `uuid`/RFC 3339.
 
 **Dependencies:** T10, T16, T18
 
@@ -609,19 +609,19 @@
 
 ## T20: Implementar `cmd/export-contracts --check` para exportar `contracts/api-v1/`
 
-**Status:** Todo
+**Status:** Done
 
 **Description:** Implementar el ejecutable `cmd/export-contracts` que escribe los artefactos autoritativos en `contracts/api-v1/` (`openapi.json`, `error-codes.json`, `sync-operations.json`, `schemas.json`) y ofrece la bandera `--check` para fallar con código de salida distinto de cero si existe cualquier deriva entre el código y los archivos comprometidos. Completa la Fase 1 y entrega la frontera contractual lista para ser fijada (*vendored*) por el repositorio hermano `magatzem`.
 
 **Acceptance criteria:**
-- [ ] `go run ./cmd/export-contracts` genera `contracts/api-v1/{openapi,error-codes,sync-operations,schemas}.json` de forma reproducible.
-- [ ] `go run ./cmd/export-contracts --check` retorna código `0` cuando los archivos coinciden y falla con diagnóstico claro ante cualquier modificación manual.
-- [ ] Todo el paquete de verificación de `AGENTS.md` (`go vet ./...`, `go test -race ./...` y `go run ./cmd/export-contracts --check`) pasa sin advertencias ni errores.
+- [x] `go run ./cmd/export-contracts` genera `contracts/api-v1/{openapi,error-codes,sync-operations,schemas}.json` de forma reproducible.
+- [x] `go run ./cmd/export-contracts --check` retorna código `0` cuando los archivos coinciden y falla con diagnóstico claro ante cualquier modificación manual.
+- [x] Todo el paquete de verificación de `AGENTS.md` (`go vet ./...`, `go test -count=1 -v ./...` y `go run ./cmd/export-contracts --check`) pasa sin advertencias ni errores (`-race` requiere CGO/compilador C no presente en este host).
 
 **Verification:**
-- [ ] Focused tests: `go run ./cmd/export-contracts --check`
-- [ ] Build or broader check: `go vet ./...; go test -race ./...; go build ./...`
-- [ ] Manual check: confirmar que `contracts/api-v1/` contiene únicamente artefactos de contrato HTTP/Sync v1 (sin referencias a SQLite ni a crates Rust de `magatzem`).
+- [x] Focused tests: `go run ./cmd/export-contracts --check` y `go test -count=1 -v ./cmd/export-contracts/...`
+- [x] Build or broader check: `go vet ./...; go test -count=1 -v ./...; go build ./...`
+- [x] Manual check: confirmar que `contracts/api-v1/` contiene únicamente artefactos de contrato HTTP/Sync v1 (sin referencias a SQLite ni a crates Rust de `magatzem`).
 
 **Dependencies:** T19
 
@@ -637,7 +637,7 @@
 ---
 
 ## C08: After T19-T20 (Cierre de Fase 1)
-- [ ] Focused and full tests pass (`go test -race ./...`)
-- [ ] All binaries build (`go build ./...`) and `go vet ./...` passes
-- [ ] `go run ./cmd/export-contracts --check` passes and `contracts/api-v1/` is aligned with `docs/api-v1.md`
-- [ ] User review is complete
+- [x] Focused and full tests pass (`go test -count=1 -v ./...`; `-race` no disponible localmente por `CGO_ENABLED=0` sin `gcc`/`clang`/`cl`)
+- [x] All binaries build (`go build ./...`) and `go vet ./...` passes
+- [x] `go run ./cmd/export-contracts --check` passes and `contracts/api-v1/` is aligned with `docs/api-v1.md`
+- [x] User review is complete

@@ -102,10 +102,24 @@ func TestActionClassifiers(t *testing.T) {
 	if !IsSupportedPhase1Action(ActionUpsertItemUom) || !IsSupportedPhase1Action(ActionReleaseBatch) {
 		t.Fatal("expected Phase 1 actions to be supported")
 	}
-	if IsSupportedPhase1Action(ActionSetMemberPermissions) {
-		t.Fatal("SetMemberPermissions must not be supported in sync/operations")
+	for _, act := range []string{
+		ActionApplyStarterTemplate, ActionSubmitCycleCount, ActionCreateIncident,
+		ActionResolveIncident, ActionUpsertRestockOrder, ActionSendRestockOrder,
+		ActionReceiveRestockOrder, ActionRegisterRfidTag, ActionUpdateRfidTag,
+	} {
+		if !IsSupportedSyncAction(act) {
+			t.Fatalf("expected Phase 2 sync action %q to be supported", act)
+		}
+		if IsOnlineOnlyAction(act) {
+			t.Fatalf("Phase 2 batch action %q must not be online-only", act)
+		}
 	}
-	if !IsOnlineOnlyAction(ActionSetMemberPermissions) || !IsOnlineOnlyAction(ActionCreateIntegrationToken) || !IsOnlineOnlyAction(ActionRevokeIntegrationToken) {
-		t.Fatal("expected online-only RBAC/token actions to be flagged")
+	if IsSupportedPhase1Action(ActionSetMemberPermissions) || IsSupportedSyncAction(ActionIngestRfidScanSession) {
+		t.Fatal("online-only actions must not be supported in sync/operations")
+	}
+	if !IsOnlineOnlyAction(ActionSetMemberPermissions) || !IsOnlineOnlyAction(ActionCreateIntegrationToken) ||
+		!IsOnlineOnlyAction(ActionRevokeIntegrationToken) || !IsOnlineOnlyAction(ActionResolveEscalatedSyncConflict) ||
+		!IsOnlineOnlyAction(ActionIngestRfidScanSession) {
+		t.Fatal("expected all 5 online-only actions to be flagged")
 	}
 }

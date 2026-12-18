@@ -98,6 +98,20 @@ func classifyPgError(err error) error {
 			return &domain.RuleError{Field: "uoms.id", Message: "A UOM with this id already exists.", Unprocessable: true}
 		case "uq_mag_mov_op_sub":
 			return &domain.RuleError{Field: "operationId", Message: "A movement with this operationId already exists.", Unprocessable: true}
+		case "incidents_pkey", "uq_mag_inc_ws_id":
+			return &domain.RuleError{Field: "id", Message: "An incident with this id already exists.", Unprocessable: true}
+		case "cycle_counts_pkey", "uq_mag_cc_ws_id":
+			return &domain.RuleError{Field: "id", Message: "A cycle count with this id already exists.", Unprocessable: true}
+		case "cycle_count_lines_pkey", "uq_mag_ccl_ws_id":
+			return &domain.RuleError{Field: "lines.id", Message: "A cycle count line with this id already exists.", Unprocessable: true}
+		case "uq_mag_ccl_line":
+			return &domain.RuleError{Field: "lines", Message: "Duplicate (itemId, locationId) in cycle count lines.", Unprocessable: true}
+		case "restock_orders_pkey", "uq_mag_ro_ws_id":
+			return &domain.RuleError{Field: "id", Message: "A restock order with this id already exists.", Unprocessable: true}
+		case "restock_order_items_pkey", "uq_mag_roi_ws_id":
+			return &domain.RuleError{Field: "items.id", Message: "A restock order item with this id already exists.", Unprocessable: true}
+		case "uq_mag_roi_order_item":
+			return &domain.RuleError{Field: "items.itemId", Message: "Duplicate itemId in restock order.", Unprocessable: true}
 		}
 	case "23503":
 		switch pgErr.ConstraintName {
@@ -111,6 +125,32 @@ func classifyPgError(err error) error {
 			return domain.ErrMediaNotConfirmed
 		case "fk_mag_rfid_uom":
 			return &domain.RuleError{Field: "uoms", Message: "Cannot delete UOM while an RFID tag references it.", Unprocessable: true}
+		case "fk_mag_inc_item":
+			return &domain.RuleError{Field: "itemId", Message: "itemId does not exist in workspace.", Unprocessable: true}
+		case "fk_mag_inc_loc":
+			return &domain.RuleError{Field: "locationId", Message: "locationId does not exist in workspace.", Unprocessable: true}
+		case "fk_mag_inc_ro":
+			return &domain.RuleError{Field: "restockOrderId", Message: "restockOrderId does not exist in workspace.", Unprocessable: true}
+		case "fk_mag_inc_batch":
+			return &domain.RuleError{Field: "batchId", Message: "batchId does not exist in workspace.", Unprocessable: true}
+		case "fk_mag_inc_sess":
+			return &domain.RuleError{Field: "scanSessionId", Message: "scanSessionId does not exist in workspace.", Unprocessable: true}
+		case "fk_mag_inc_photo":
+			return domain.ErrMediaNotConfirmed
+		case "fk_mag_cc_loc":
+			return &domain.RuleError{Field: "locationId", Message: "locationId does not exist in workspace.", Unprocessable: true}
+		case "fk_mag_ro_sup":
+			return &domain.RuleError{Field: "supplierId", Message: "supplierId does not exist in workspace.", Unprocessable: true}
+		case "fk_mag_roi_item":
+			return &domain.RuleError{Field: "items.itemId", Message: "itemId does not exist in workspace.", Unprocessable: true}
+		case "fk_mag_roi_loc":
+			return &domain.RuleError{Field: "items.destinationLocationId", Message: "destinationLocationId does not exist in workspace.", Unprocessable: true}
+		case "fk_mag_mov_ro":
+			return &domain.RuleError{Field: "restockOrderId", Message: "restockOrderId does not exist in workspace.", Unprocessable: true}
+		case "fk_mag_mov_cc":
+			return &domain.RuleError{Field: "cycleCountId", Message: "cycleCountId does not exist in workspace.", Unprocessable: true}
+		case "fk_mag_mov_sess":
+			return &domain.RuleError{Field: "scanSessionId", Message: "scanSessionId does not exist in workspace.", Unprocessable: true}
 		}
 	}
 	return err

@@ -64,6 +64,7 @@ func TestWorkspacesRBACPermissionsTokensAndAudit(t *testing.T) {
 	memberID := mustV7(t)
 	outsiderID := mustV7(t)
 	disabledID := mustV7(t)
+	zeroHumanID := mustV7(t)
 	ws1 := mustV7(t)
 	ws2 := mustV7(t)
 
@@ -71,7 +72,7 @@ func TestWorkspacesRBACPermissionsTokensAndAudit(t *testing.T) {
 		cleanCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		wsList := []uuid.UUID{ws1, ws2}
-		userList := []uuid.UUID{ownerID, memberID, outsiderID, disabledID}
+		userList := []uuid.UUID{ownerID, memberID, outsiderID, disabledID, zeroHumanID}
 		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.audit_events WHERE workspace_id = ANY($1)`, wsList)
 		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.sync_change_log WHERE workspace_id = ANY($1)`, wsList)
 		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.integration_tokens WHERE workspace_id = ANY($1)`, wsList)
@@ -255,6 +256,26 @@ func TestWorkspacesRBACPermissionsTokensAndAudit(t *testing.T) {
 	}
 	if _, err := svc.Authorize(ctx, tokP, ws1, domain.AccessRequirement{IntegrationScope: domain.ScopeRFIDIngest}); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("revoked token Authorize: got %v, want ErrForbidden", err)
+	}
+
+	// Zero-permission active human member must NOT satisfy integration-only branches in AnyOf.
+	if _, err := pool.Exec(ctx, `INSERT INTO magatzem.users (id, email, full_name) VALUES ($1, $2, 'Zero Perms')`, zeroHumanID, "zero-"+zeroHumanID.String()+"@magatzem.test"); err != nil {
+		t.Fatalf("seed zero-perm user: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.workspace_members (id, workspace_id, user_id, role, inventory_read, inventory_use, inventory_manage, analytics_read)
+		VALUES ($1, $2, $3, 'member', 'none', 'none', 'none', 'none')
+	`, mustV7(t), ws1, zeroHumanID); err != nil {
+		t.Fatalf("seed zero-perm member: %v", err)
+	}
+	zeroP := authdomain.Principal{Kind: authdomain.PrincipalUser, UserID: zeroHumanID}
+	if _, err := svc.Authorize(ctx, zeroP, ws1, domain.AccessRequirement{
+		AnyOf: []domain.AccessRequirement{
+			{HumanPermission: domain.PermInventoryRead, IntegrationScope: domain.ScopeInventoryRead},
+			{IntegrationScope: domain.ScopeRFIDIngest},
+		},
+	}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("zero-perm human satisfied integration-only branch: got %v, want ErrForbidden", err)
 	}
 
 	var auditCount int

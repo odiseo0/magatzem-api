@@ -129,7 +129,7 @@ func TestItemsHTTPEndpointsAndRBAC(t *testing.T) {
 		t.Fatalf("unexpected created item response: %+v", created)
 	}
 
-	// 4. Lookup by UOM barcode, get detail, and list with filters.
+	// 4. Lookup by UOM barcode and by qrToken, get detail, and list with filters.
 	rec = doJSONReq(t, h.server, http.MethodGet, "/v1/items/lookup?barcode=7509990001105", readIntTok, ws1.String(), "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("lookup by uom barcode: got %d %s", rec.Code, rec.Body.String())
@@ -138,8 +138,20 @@ func TestItemsHTTPEndpointsAndRBAC(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &lookupResp); err != nil {
 		t.Fatalf("unmarshal lookup: %v", err)
 	}
-	if lookupResp.MatchedBy != "uom_barcode" || lookupResp.FactorToBase != 10 || lookupResp.MatchedUOM == nil {
+	if lookupResp.MatchedBy != domain.ItemLookupMatchUOMBarcode || lookupResp.FactorToBase != 10 || lookupResp.MatchedUOM == nil {
 		t.Fatalf("unexpected lookup response: %+v", lookupResp)
+	}
+
+	rec = doJSONReq(t, h.server, http.MethodGet, "/v1/items/lookup?qrToken="+created.QRToken, readIntTok, ws1.String(), "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("lookup by qrToken: got %d %s", rec.Code, rec.Body.String())
+	}
+	var qrLookupResp domain.ItemLookupResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &qrLookupResp); err != nil {
+		t.Fatalf("unmarshal qr lookup: %v", err)
+	}
+	if qrLookupResp.MatchedBy != domain.ItemLookupMatchItemQRToken || qrLookupResp.FactorToBase != 1 {
+		t.Fatalf("unexpected qr lookup response: %+v", qrLookupResp)
 	}
 
 	rec = doJSONReq(t, h.server, http.MethodGet, "/v1/items/"+created.ID.String(), rdrTok, ws1.String(), "")
@@ -159,7 +171,20 @@ func TestItemsHTTPEndpointsAndRBAC(t *testing.T) {
 		t.Fatalf("list items: got %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 5. PATCH updates item & clears UOMs with [], enforces expectedVersion -> 409.
+	// 5. PATCH rejects unknown fields inside nested uoms[], rejects null uoms, updates item & clears UOMs with [], enforces expectedVersion -> 409.
+	rec = doJSONReq(t, h.server, http.MethodPatch, "/v1/items/"+created.ID.String(), mgrTok, ws1.String(),
+		`{"expectedVersion":1,"uoms":[{"uomCode":"BOX","uomLabel":"Box","factorToBase":5,"usageRole":"purchase","bogus":true}]}`)
+	if rec.Code != http.StatusBadRequest || decodeAPIErrorCode(t, rec) != httputil.CodeValidationError {
+		t.Fatalf("unknown field in nested uoms patch: got (%d, %s)", rec.Code, rec.Body.String())
+	}
+	var errEnv httputil.ErrorEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &errEnv); err != nil {
+		t.Fatalf("decode unknown field error envelope: %v", err)
+	}
+	if errEnv.Error.Details["field"] != "bogus" {
+		t.Fatalf("unknown field error details.field = %#v, want %q", errEnv.Error.Details["field"], "bogus")
+	}
+
 	rec = doJSONReq(t, h.server, http.MethodPatch, "/v1/items/"+created.ID.String(), mgrTok, ws1.String(),
 		`{"expectedVersion":1,"uoms":null}`)
 	if rec.Code != http.StatusBadRequest || decodeAPIErrorCode(t, rec) != httputil.CodeValidationError {

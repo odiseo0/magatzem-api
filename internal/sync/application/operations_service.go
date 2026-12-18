@@ -19,6 +19,8 @@ import (
 	invapp "github.com/odiseo0/magatzem-api/internal/inventory/application"
 	invdomain "github.com/odiseo0/magatzem-api/internal/inventory/domain"
 	"github.com/odiseo0/magatzem-api/internal/platform/db"
+	rfidapp "github.com/odiseo0/magatzem-api/internal/rfid/application"
+	rfiddomain "github.com/odiseo0/magatzem-api/internal/rfid/domain"
 	"github.com/odiseo0/magatzem-api/internal/sync/domain"
 	syncrepo "github.com/odiseo0/magatzem-api/internal/sync/repository"
 	wsdomain "github.com/odiseo0/magatzem-api/internal/workspaces/domain"
@@ -29,8 +31,9 @@ import (
 // Individual operations enforce their exact RBAC permission/scope inside each transaction.
 var SyncBatchAccessRequirement = wsdomain.AccessRequirement{
 	AnyOf: []wsdomain.AccessRequirement{
-		{HumanPermission: "", IntegrationScope: wsdomain.ScopeInventoryUse},
-		{HumanPermission: "", IntegrationScope: wsdomain.ScopeInventoryManage},
+		{},
+		{IntegrationScope: wsdomain.ScopeInventoryUse},
+		{IntegrationScope: wsdomain.ScopeInventoryManage},
 	},
 }
 
@@ -39,9 +42,15 @@ var (
 		HumanPermission:  wsdomain.PermInventoryUse,
 		IntegrationScope: wsdomain.ScopeInventoryUse,
 	}
+	humanUseAccessReq = wsdomain.AccessRequirement{
+		HumanPermission: wsdomain.PermInventoryUse,
+	}
 	manageAccessReq = wsdomain.AccessRequirement{
 		HumanPermission:  wsdomain.PermInventoryManage,
 		IntegrationScope: wsdomain.ScopeInventoryManage,
+	}
+	humanManageAccessReq = wsdomain.AccessRequirement{
+		HumanPermission: wsdomain.PermInventoryManage,
 	}
 	useOrManageAccessReq = wsdomain.AccessRequirement{
 		AnyOf: []wsdomain.AccessRequirement{useAccessReq, manageAccessReq},
@@ -81,6 +90,35 @@ type MovementMutator interface {
 	ReleaseBatchTx(ctx context.Context, tx db.DBTX, principal authdomain.Principal, workspaceID, batchID uuid.UUID, in invapp.ReleaseBatchInput) (invdomain.Batch, int64, error)
 }
 
+// TemplateMutator defines transactional starter template seeding consumed by sync.
+type TemplateMutator interface {
+	ApplyTemplateTx(ctx context.Context, tx db.DBTX, principal authdomain.Principal, workspaceID uuid.UUID, profile string) (invdomain.ApplyTemplateResult, int64, error)
+}
+
+// CycleCountMutator defines transactional cycle count submission consumed by sync.
+type CycleCountMutator interface {
+	SubmitTx(ctx context.Context, tx db.DBTX, principal authdomain.Principal, workspaceID, cycleCountID uuid.UUID, in invapp.SubmitCycleCountInput, manageReceipt bool) (invdomain.CycleCountWithLines, int64, error)
+}
+
+// IncidentMutator defines transactional incident creation and resolution consumed by sync.
+type IncidentMutator interface {
+	CreateTx(ctx context.Context, tx db.DBTX, principal authdomain.Principal, workspaceID uuid.UUID, in invapp.CreateIncidentInput) (invdomain.Incident, int64, error)
+	ResolveTx(ctx context.Context, tx db.DBTX, principal authdomain.Principal, workspaceID, incidentID uuid.UUID, in invapp.ResolveIncidentInput) (invdomain.Incident, int64, error)
+}
+
+// RestockMutator defines transactional restock order upsert, send, and receive consumed by sync.
+type RestockMutator interface {
+	UpsertTx(ctx context.Context, tx db.DBTX, principal authdomain.Principal, workspaceID, orderID uuid.UUID, expectedVersion *int, supplierID invdomain.Optional[uuid.UUID], blindReceiving *bool, notes invdomain.Optional[string], status *invdomain.RestockOrderStatus, items []invapp.RestockOrderItemInput, hasItems bool) (invdomain.RestockOrderWithItems, int64, error)
+	SendTx(ctx context.Context, tx db.DBTX, principal authdomain.Principal, workspaceID, orderID uuid.UUID, expectedVersion *int) (invdomain.RestockOrderWithItems, int64, error)
+	ReceiveTx(ctx context.Context, tx db.DBTX, principal authdomain.Principal, workspaceID, orderID uuid.UUID, in invapp.ReceiveRestockOrderInput, manageReceipt bool) (invdomain.ReceiveRestockOrderResult, int64, error)
+}
+
+// RFIDTagMutator defines transactional RFID tag registration and update consumed by sync.
+type RFIDTagMutator interface {
+	CreateTx(ctx context.Context, tx db.DBTX, principal authdomain.Principal, workspaceID uuid.UUID, in rfidapp.CreateTagInput) (rfiddomain.RFIDTag, int64, error)
+	UpdateTx(ctx context.Context, tx db.DBTX, principal authdomain.Principal, workspaceID, tagID uuid.UUID, in rfidapp.UpdateTagInput) (rfiddomain.RFIDTag, int64, error)
+}
+
 // ProcessOperationsInput carries an ordered client batch of offline operations.
 type ProcessOperationsInput struct {
 	DeviceID   string
@@ -89,14 +127,19 @@ type ProcessOperationsInput struct {
 
 // OperationsService processes ordered offline-first mutation batches with idempotent receipts.
 type OperationsService struct {
-	pool       *pgxpool.Pool
-	receipts   ReceiptRepository
-	authorizer WorkspaceAuthorizer
-	locations  LocationMutator
-	suppliers  SupplierMutator
-	items      ItemMutator
-	movements  MovementMutator
-	now        func() time.Time
+	pool        *pgxpool.Pool
+	receipts    ReceiptRepository
+	authorizer  WorkspaceAuthorizer
+	locations   LocationMutator
+	suppliers   SupplierMutator
+	items       ItemMutator
+	movements   MovementMutator
+	templates   TemplateMutator
+	cycleCounts CycleCountMutator
+	incidents   IncidentMutator
+	restock     RestockMutator
+	rfidTags    RFIDTagMutator
+	now         func() time.Time
 }
 
 // NewOperationsService constructs an OperationsService.
@@ -128,11 +171,31 @@ func (s *OperationsService) WithClock(fn func() time.Time) {
 	}
 }
 
+// WithPhase2Mutators injects the Phase 2 vertical mutators used by offline sync actions.
+func (s *OperationsService) WithPhase2Mutators(
+	templates TemplateMutator,
+	cycleCounts CycleCountMutator,
+	incidents IncidentMutator,
+	restock RestockMutator,
+	rfidTags RFIDTagMutator,
+) {
+	s.templates = templates
+	s.cycleCounts = cycleCounts
+	s.incidents = incidents
+	s.restock = restock
+	s.rfidTags = rfidTags
+}
+
 type storedSyncReceipt struct {
 	domain.OperationReceipt
-	DeviceID    string                          `json:"deviceId,omitempty"`
-	RequestHash string                          `json:"requestHash,omitempty"`
-	Result      *invdomain.RecordMovementResult `json:"result,omitempty"`
+	DeviceID    string `json:"deviceId,omitempty"`
+	RequestHash string `json:"requestHash,omitempty"`
+	Result      any    `json:"result,omitempty"`
+}
+
+type dispatchOutcome struct {
+	RequestHash string
+	Result      any
 }
 
 // Process executes operations in order, committing each accepted or classified receipt
@@ -223,6 +286,17 @@ func (s *OperationsService) processSingle(
 				}
 				return nil
 			}
+			if domain.IsOnlineOnlyAction(op.Action) {
+				code := "VALIDATION_ERROR"
+				receipt = domain.OperationReceipt{
+					OperationID: op.OperationID,
+					Status:      domain.ReceiptRejected,
+					ErrorCode:   &code,
+					Message:     fmt.Sprintf("Action %s is online-only and cannot be submitted via /v1/sync/operations.", op.Action),
+					Details:     map[string]any{"field": "action"},
+				}
+				return nil
+			}
 			var stored storedSyncReceipt
 			if err := json.Unmarshal(existing.ResponseJSON, &stored); err != nil || stored.Status == "" {
 				return errors.New("stored operation receipt is malformed")
@@ -265,7 +339,7 @@ func (s *OperationsService) processSingle(
 			}, now, &receipt)
 		}
 
-		if !domain.IsSupportedPhase1Action(op.Action) {
+		if !domain.IsSupportedSyncAction(op.Action) {
 			code := "VALIDATION_ERROR"
 			rec := domain.OperationReceipt{
 				OperationID: op.OperationID,
@@ -288,28 +362,50 @@ func (s *OperationsService) processSingle(
 			return fmt.Errorf("create sync savepoint: %w", err)
 		}
 
-		cursor, movResult, execErr := s.dispatchTx(ctx, tx, principal, workspaceID, op)
+		cursor, outcome, execErr := s.dispatchTx(ctx, tx, principal, workspaceID, op)
 		if execErr == nil {
 			if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT sp_sync_op"); err != nil {
 				return fmt.Errorf("release sync savepoint: %w", err)
 			}
-			cursorCopy := cursor
+			var cursorPtr *int64
+			if cursor > 0 {
+				cursorCopy := cursor
+				cursorPtr = &cursorCopy
+			}
 			stored := storedSyncReceipt{
 				OperationReceipt: domain.OperationReceipt{
 					OperationID: op.OperationID,
 					Status:      domain.ReceiptApplied,
-					Cursor:      &cursorCopy,
+					Cursor:      cursorPtr,
 				},
 				DeviceID:    deviceID,
 				RequestHash: canonHash,
 			}
-			if movResult != nil {
-				stored.RequestHash = movResult.RequestHash
-				stored.Result = movResult
+			if outcome != nil {
+				if outcome.RequestHash != "" {
+					stored.RequestHash = outcome.RequestHash
+				}
+				stored.Result = outcome.Result
 			}
 			return s.persistReceipt(ctx, tx, workspaceID, op.OperationID, op.Action, stored, now, &receipt)
 		}
 
+		if errors.Is(execErr, wsdomain.ErrForbidden) || errors.Is(execErr, domain.ErrForbidden) {
+			if _, rbErr := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT sp_sync_op"); rbErr != nil {
+				return fmt.Errorf("rollback sync savepoint: %w", rbErr)
+			}
+			if _, relErr := tx.Exec(ctx, "RELEASE SAVEPOINT sp_sync_op"); relErr != nil {
+				return fmt.Errorf("release rolled-back sync savepoint: %w", relErr)
+			}
+			code := "FORBIDDEN_PERMISSION"
+			receipt = domain.OperationReceipt{
+				OperationID: op.OperationID,
+				Status:      domain.ReceiptRejected,
+				ErrorCode:   &code,
+				Message:     "Insufficient permissions for workspace.",
+			}
+			return nil
+		}
 		classified, ok := classifySyncError(op.OperationID, execErr)
 		if !ok {
 			return execErr
@@ -378,8 +474,16 @@ func requiredAccessForOperation(op domain.OperationEnvelope) wsdomain.AccessRequ
 	case domain.ActionCreateLocation, domain.ActionUpdateLocation,
 		domain.ActionCreateSupplier, domain.ActionUpdateSupplier,
 		domain.ActionCreateItem, domain.ActionUpdateItem, domain.ActionUpsertItemUom,
-		domain.ActionQuarantineBatch, domain.ActionReleaseBatch:
+		domain.ActionQuarantineBatch, domain.ActionReleaseBatch,
+		domain.ActionApplyStarterTemplate, domain.ActionResolveIncident,
+		domain.ActionRegisterRfidTag, domain.ActionUpdateRfidTag:
 		return manageAccessReq
+	case domain.ActionUpsertRestockOrder, domain.ActionSendRestockOrder:
+		return humanManageAccessReq
+	case domain.ActionSubmitCycleCount, domain.ActionReceiveRestockOrder:
+		return humanUseAccessReq
+	case domain.ActionCreateIncident:
+		return useAccessReq
 	case domain.ActionRecordMovement:
 		var peek struct {
 			MovementKind invdomain.MovementKind `json:"movementKind"`
@@ -426,21 +530,97 @@ func verifyReplayRequestHash(op domain.OperationEnvelope, existingStatus, stored
 	if storedHash == "" {
 		return false, nil
 	}
-	if op.Action == domain.ActionRecordMovement && existingStatus == string(domain.ReceiptApplied) {
-		var p syncRecordMovementPayload
-		if err := decodeStrictJSONObject(op.Payload, &p); err != nil {
-			return false, nil
+	if existingStatus == string(domain.ReceiptApplied) {
+		switch op.Action {
+		case domain.ActionRecordMovement:
+			var p syncRecordMovementPayload
+			if err := decodeStrictJSONObject(op.Payload, &p); err != nil {
+				return false, nil
+			}
+			if p.OperationID != nil && *p.OperationID != op.OperationID {
+				return false, nil
+			}
+			incomingHash, err := invapp.ComputeMovementRequestHash(toRecordMovementInput(op, p))
+			if err != nil {
+				return false, nil
+			}
+			return incomingHash == storedHash, nil
+		case domain.ActionSubmitCycleCount:
+			var p syncSubmitCycleCountPayload
+			if err := decodeStrictJSONObject(op.Payload, &p); err != nil {
+				return false, nil
+			}
+			ccIn, err := toSubmitCycleCountInput(op.OperationID, p)
+			if err != nil {
+				return false, nil
+			}
+			incomingHash, err := invapp.ComputeSubmitCycleCountRequestHash(p.CycleCountID, ccIn)
+			if err != nil {
+				return false, nil
+			}
+			return incomingHash == storedHash, nil
+		case domain.ActionReceiveRestockOrder:
+			var p syncReceiveRestockOrderPayload
+			if err := decodeStrictJSONObject(op.Payload, &p); err != nil {
+				return false, nil
+			}
+			rrIn := toReceiveRestockInput(op.OperationID, p)
+			incomingHash, err := invapp.ComputeReceiveRestockOrderRequestHash(p.OrderID, rrIn)
+			if err != nil {
+				return false, nil
+			}
+			return incomingHash == storedHash, nil
 		}
-		if p.OperationID != nil && *p.OperationID != op.OperationID {
-			return false, nil
-		}
-		incomingHash, err := invapp.ComputeMovementRequestHash(toRecordMovementInput(op, p))
-		if err != nil {
-			return false, nil
-		}
-		return incomingHash == storedHash, nil
 	}
 	return canonHash == storedHash, nil
+}
+
+func toSubmitCycleCountInput(opID uuid.UUID, p syncSubmitCycleCountPayload) (invapp.SubmitCycleCountInput, error) {
+	lines := make([]invapp.CycleCountLineInput, len(p.Lines))
+	for i, l := range p.Lines {
+		if l.CountedQty == nil {
+			return invapp.SubmitCycleCountInput{}, &invdomain.RuleError{Field: "lines.countedQty", Message: "countedQty is required on every cycle count line."}
+		}
+		lines[i] = invapp.CycleCountLineInput{
+			ID:            l.ID,
+			ItemID:        l.ItemID,
+			LocationID:    l.LocationID,
+			CountedQty:    *l.CountedQty,
+			CaptureMethod: l.CaptureMethod,
+		}
+	}
+	return invapp.SubmitCycleCountInput{
+		Lines:            lines,
+		Reason:           p.Reason,
+		OperationID:      &opID,
+		AutoCreate:       true,
+		HeaderLocationID: p.LocationID,
+		HeaderABCScope:   p.ABCScope,
+	}, nil
+}
+
+func toReceiveRestockInput(opID uuid.UUID, p syncReceiveRestockOrderPayload) invapp.ReceiveRestockOrderInput {
+	lines := make([]invapp.ReceiveRestockLineInput, len(p.Lines))
+	for i, l := range p.Lines {
+		lines[i] = invapp.ReceiveRestockLineInput{
+			OrderItemID:           l.OrderItemID,
+			ItemID:                l.ItemID,
+			DestinationLocationID: l.DestinationLocationID,
+			CountedQty:            l.CountedQty,
+			ReceivedQty:           l.ReceivedQty,
+			CaptureMethod:         l.CaptureMethod,
+			UnitCost:              l.UnitCost,
+			Currency:              l.Currency,
+			BatchCode:             l.BatchCode,
+			ExpiresAt:             l.ExpiresAt,
+			OperationID:           l.OperationID,
+		}
+	}
+	return invapp.ReceiveRestockOrderInput{
+		ExpectedVersion: p.ExpectedVersion,
+		Lines:           lines,
+		OperationID:     &opID,
+	}
 }
 
 func toRecordMovementInput(op domain.OperationEnvelope, p syncRecordMovementPayload) invapp.RecordMovementInput {
@@ -476,7 +656,7 @@ func (s *OperationsService) dispatchTx(
 	principal authdomain.Principal,
 	workspaceID uuid.UUID,
 	op domain.OperationEnvelope,
-) (int64, *invdomain.RecordMovementResult, error) {
+) (int64, *dispatchOutcome, error) {
 	switch op.Action {
 	case domain.ActionCreateLocation:
 		var p syncCreateLocationPayload
@@ -683,7 +863,7 @@ func (s *OperationsService) dispatchTx(
 		if err != nil {
 			return 0, nil, err
 		}
-		return seq, &res, nil
+		return seq, &dispatchOutcome{RequestHash: res.RequestHash, Result: &res}, nil
 
 	case domain.ActionQuarantineBatch:
 		var p syncQuarantineBatchPayload
@@ -718,6 +898,246 @@ func (s *OperationsService) dispatchTx(
 		})
 		return seq, nil, err
 
+	case domain.ActionApplyStarterTemplate:
+		if s.templates == nil {
+			return 0, nil, errors.New("sync operations service is misconfigured: nil template mutator")
+		}
+		var p syncApplyStarterTemplatePayload
+		if err := decodeStrictJSONObject(op.Payload, &p); err != nil {
+			return 0, nil, err
+		}
+		_, seq, err := s.templates.ApplyTemplateTx(ctx, tx, principal, workspaceID, p.Profile)
+		return seq, nil, err
+
+	case domain.ActionSubmitCycleCount:
+		if s.cycleCounts == nil {
+			return 0, nil, errors.New("sync operations service is misconfigured: nil cycle count mutator")
+		}
+		var p syncSubmitCycleCountPayload
+		if err := decodeStrictJSONObject(op.Payload, &p); err != nil {
+			return 0, nil, err
+		}
+		if !invdomain.IsValidUUIDv7(p.CycleCountID) {
+			return 0, nil, &invdomain.RuleError{Field: "cycleCountId", Message: "cycleCountId must be a valid UUIDv7."}
+		}
+		ccIn, err := toSubmitCycleCountInput(op.OperationID, p)
+		if err != nil {
+			return 0, nil, err
+		}
+		reqHash, err := invapp.ComputeSubmitCycleCountRequestHash(p.CycleCountID, ccIn)
+		if err != nil {
+			return 0, nil, err
+		}
+		res, seq, err := s.cycleCounts.SubmitTx(ctx, tx, principal, workspaceID, p.CycleCountID, ccIn, false)
+		if err != nil {
+			return 0, nil, err
+		}
+		return seq, &dispatchOutcome{RequestHash: reqHash, Result: res}, nil
+
+	case domain.ActionCreateIncident:
+		if s.incidents == nil {
+			return 0, nil, errors.New("sync operations service is misconfigured: nil incident mutator")
+		}
+		var p syncCreateIncidentPayload
+		if err := decodeStrictJSONObject(op.Payload, &p); err != nil {
+			return 0, nil, err
+		}
+		_, seq, err := s.incidents.CreateTx(ctx, tx, principal, workspaceID, invapp.CreateIncidentInput{
+			ID:             p.ID,
+			IncidentType:   p.IncidentType,
+			ItemID:         p.ItemID,
+			LocationID:     p.LocationID,
+			RestockOrderID: p.RestockOrderID,
+			BatchID:        p.BatchID,
+			ScanSessionID:  p.ScanSessionID,
+			UnknownEPC:     p.UnknownEPC,
+			PhotoMediaID:   p.PhotoMediaID,
+			Notes:          p.Notes,
+		})
+		return seq, nil, err
+
+	case domain.ActionResolveIncident:
+		if s.incidents == nil {
+			return 0, nil, errors.New("sync operations service is misconfigured: nil incident mutator")
+		}
+		var p syncResolveIncidentPayload
+		if err := decodeStrictJSONObject(op.Payload, &p); err != nil {
+			return 0, nil, err
+		}
+		if !invdomain.IsValidUUIDv7(p.IncidentID) {
+			return 0, nil, &invdomain.RuleError{Field: "incidentId", Message: "incidentId must be a valid UUIDv7."}
+		}
+		_, seq, err := s.incidents.ResolveTx(ctx, tx, principal, workspaceID, p.IncidentID, invapp.ResolveIncidentInput{
+			Status: p.Status,
+			Notes:  p.Notes,
+		})
+		return seq, nil, err
+
+	case domain.ActionUpsertRestockOrder:
+		if s.restock == nil {
+			return 0, nil, errors.New("sync operations service is misconfigured: nil restock mutator")
+		}
+		var p syncUpsertRestockOrderPayload
+		if err := decodeStrictJSONObject(op.Payload, &p); err != nil {
+			return 0, nil, err
+		}
+		if !invdomain.IsValidUUIDv7(p.OrderID) {
+			return 0, nil, &invdomain.RuleError{Field: "orderId", Message: "orderId must be a valid UUIDv7."}
+		}
+		if p.BlindReceiving.Set && p.BlindReceiving.Value == nil {
+			return 0, nil, &invdomain.RuleError{Field: "blindReceiving", Message: "blindReceiving cannot be null."}
+		}
+		if p.Status.Set && p.Status.Value == nil {
+			return 0, nil, &invdomain.RuleError{Field: "status", Message: "status cannot be null."}
+		}
+		var items []invapp.RestockOrderItemInput
+		if p.Items.Set && p.Items.Value != nil {
+			items = make([]invapp.RestockOrderItemInput, len(*p.Items.Value))
+			for i, it := range *p.Items.Value {
+				items[i] = invapp.RestockOrderItemInput{
+					ID:                    it.ID,
+					ItemID:                it.ItemID,
+					DestinationLocationID: it.DestinationLocationID,
+					RequestedQty:          it.RequestedQty,
+					UnitCost:              it.UnitCost,
+					Currency:              it.Currency,
+					BatchCode:             it.BatchCode,
+					ExpiresAt:             it.ExpiresAt,
+				}
+			}
+		}
+		_, seq, err := s.restock.UpsertTx(ctx, tx, principal, workspaceID, p.OrderID, p.ExpectedVersion, p.SupplierID.toInv(), p.BlindReceiving.Value, p.Notes.toInv(), p.Status.Value, items, p.Items.Set)
+		return seq, nil, err
+
+	case domain.ActionSendRestockOrder:
+		if s.restock == nil {
+			return 0, nil, errors.New("sync operations service is misconfigured: nil restock mutator")
+		}
+		var p syncSendRestockOrderPayload
+		if err := decodeStrictJSONObject(op.Payload, &p); err != nil {
+			return 0, nil, err
+		}
+		if !invdomain.IsValidUUIDv7(p.OrderID) {
+			return 0, nil, &invdomain.RuleError{Field: "orderId", Message: "orderId must be a valid UUIDv7."}
+		}
+		_, seq, err := s.restock.SendTx(ctx, tx, principal, workspaceID, p.OrderID, p.ExpectedVersion)
+		return seq, nil, err
+
+	case domain.ActionReceiveRestockOrder:
+		if s.restock == nil {
+			return 0, nil, errors.New("sync operations service is misconfigured: nil restock mutator")
+		}
+		var p syncReceiveRestockOrderPayload
+		if err := decodeStrictJSONObject(op.Payload, &p); err != nil {
+			return 0, nil, err
+		}
+		if !invdomain.IsValidUUIDv7(p.OrderID) {
+			return 0, nil, &invdomain.RuleError{Field: "orderId", Message: "orderId must be a valid UUIDv7."}
+		}
+		rrIn := toReceiveRestockInput(op.OperationID, p)
+		reqHash, err := invapp.ComputeReceiveRestockOrderRequestHash(p.OrderID, rrIn)
+		if err != nil {
+			return 0, nil, err
+		}
+		res, seq, err := s.restock.ReceiveTx(ctx, tx, principal, workspaceID, p.OrderID, rrIn, false)
+		if err != nil {
+			return 0, nil, err
+		}
+		return seq, &dispatchOutcome{RequestHash: reqHash, Result: res}, nil
+
+	case domain.ActionRegisterRfidTag:
+		if s.rfidTags == nil {
+			return 0, nil, errors.New("sync operations service is misconfigured: nil rfid tag mutator")
+		}
+		var p syncRegisterRfidTagPayload
+		if err := decodeStrictJSONObject(op.Payload, &p); err != nil {
+			return 0, nil, err
+		}
+		_, seq, err := s.rfidTags.CreateTx(ctx, tx, principal, workspaceID, rfidapp.CreateTagInput{
+			ID:         p.ID,
+			EPC:        p.EPC,
+			TID:        p.TID,
+			TagType:    p.TagType,
+			TargetType: p.TargetType,
+			ItemID:     p.ItemID,
+			ItemUOMID:  p.ItemUOMID,
+			BatchID:    p.BatchID,
+			LocationID: p.LocationID,
+			Status:     p.Status,
+		})
+		return seq, nil, err
+
+	case domain.ActionUpdateRfidTag:
+		if s.rfidTags == nil {
+			return 0, nil, errors.New("sync operations service is misconfigured: nil rfid tag mutator")
+		}
+		var p syncUpdateRfidTagPayload
+		if err := decodeStrictJSONObject(op.Payload, &p); err != nil {
+			return 0, nil, err
+		}
+		if !rfiddomain.IsValidUUIDv7(p.TagID) {
+			return 0, nil, &rfiddomain.RuleError{Field: "tagId", Message: "tagId must be a valid UUIDv7."}
+		}
+		if p.ExpectedVersion == nil || *p.ExpectedVersion < 1 {
+			return 0, nil, &rfiddomain.RuleError{Field: "expectedVersion", Message: "expectedVersion is required and must be >= 1."}
+		}
+		if p.EPC.Set && p.EPC.Value == nil {
+			return 0, nil, &rfiddomain.RuleError{Field: "epc", Message: "epc cannot be null."}
+		}
+		if p.TagType.Set && p.TagType.Value == nil {
+			return 0, nil, &rfiddomain.RuleError{Field: "tagType", Message: "tagType cannot be null."}
+		}
+		if p.TargetType.Set && p.TargetType.Value == nil {
+			return 0, nil, &rfiddomain.RuleError{Field: "targetType", Message: "targetType cannot be null."}
+		}
+		if p.Status.Set && p.Status.Value == nil {
+			return 0, nil, &rfiddomain.RuleError{Field: "status", Message: "status cannot be null."}
+		}
+		in := rfidapp.UpdateTagInput{
+			ExpectedVersion: *p.ExpectedVersion,
+			EPC:             p.EPC.Value,
+			TagType:         p.TagType.Value,
+			TargetType:      p.TargetType.Value,
+			Status:          p.Status.Value,
+		}
+		if p.TID.Set {
+			if p.TID.Value == nil {
+				in.ClearTID = true
+			} else {
+				in.TID = p.TID.Value
+			}
+		}
+		if p.ItemID.Set {
+			if p.ItemID.Value == nil {
+				in.ClearItemID = true
+			} else {
+				in.ItemID = p.ItemID.Value
+			}
+		}
+		if p.ItemUOMID.Set {
+			if p.ItemUOMID.Value == nil {
+				in.ClearItemUOMID = true
+			} else {
+				in.ItemUOMID = p.ItemUOMID.Value
+			}
+		}
+		if p.BatchID.Set {
+			if p.BatchID.Value == nil {
+				in.ClearBatchID = true
+			} else {
+				in.BatchID = p.BatchID.Value
+			}
+		}
+		if p.LocationID.Set {
+			if p.LocationID.Value == nil {
+				in.ClearLocationID = true
+			} else {
+				in.LocationID = p.LocationID.Value
+			}
+		}
+		_, seq, err := s.rfidTags.UpdateTx(ctx, tx, principal, workspaceID, p.TagID, in)
+		return seq, nil, err
+
 	default:
 		return 0, nil, fmt.Errorf("%w: unsupported sync action %q", domain.ErrValidation, op.Action)
 	}
@@ -746,7 +1166,7 @@ func classifySyncError(opID uuid.UUID, err error) (domain.OperationReceipt, bool
 		}, true
 	}
 
-	if errors.Is(err, invdomain.ErrVersionConflict) || errors.Is(err, wsdomain.ErrVersionConflict) {
+	if errors.Is(err, invdomain.ErrVersionConflict) || errors.Is(err, wsdomain.ErrVersionConflict) || errors.Is(err, rfiddomain.ErrVersionConflict) {
 		code := "VERSION_CONFLICT"
 		return domain.OperationReceipt{
 			OperationID: opID,
@@ -783,7 +1203,7 @@ func classifySyncError(opID uuid.UUID, err error) (domain.OperationReceipt, bool
 			Message:     "Insufficient permissions for workspace.",
 		}, true
 	}
-	if errors.Is(err, invdomain.ErrNotFound) || errors.Is(err, wsdomain.ErrNotFound) {
+	if errors.Is(err, invdomain.ErrNotFound) || errors.Is(err, wsdomain.ErrNotFound) || errors.Is(err, rfiddomain.ErrNotFound) {
 		code := "NOT_FOUND"
 		return domain.OperationReceipt{
 			OperationID: opID,
@@ -801,7 +1221,7 @@ func classifySyncError(opID uuid.UUID, err error) (domain.OperationReceipt, bool
 			Message:     "Batch and expiration date are required for positive adjustment on expirable items.",
 		}, true
 	}
-	if errors.Is(err, invdomain.ErrDuplicateEPC) {
+	if errors.Is(err, invdomain.ErrDuplicateEPC) || errors.Is(err, rfiddomain.ErrDuplicateEPC) {
 		code := "DUPLICATE_EPC"
 		return domain.OperationReceipt{
 			OperationID: opID,
@@ -835,6 +1255,21 @@ func classifySyncError(opID uuid.UUID, err error) (domain.OperationReceipt, bool
 			Details:     details,
 		}, true
 	}
+	var rfidRuleErr *rfiddomain.RuleError
+	if errors.As(err, &rfidRuleErr) {
+		code := "VALIDATION_ERROR"
+		var details map[string]any
+		if rfidRuleErr.Field != "" {
+			details = map[string]any{"field": rfidRuleErr.Field}
+		}
+		return domain.OperationReceipt{
+			OperationID: opID,
+			Status:      domain.ReceiptRejected,
+			ErrorCode:   &code,
+			Message:     rfidRuleErr.Message,
+			Details:     details,
+		}, true
+	}
 
 	switch {
 	case errors.Is(err, domain.ErrValidation):
@@ -852,6 +1287,14 @@ func classifySyncError(opID uuid.UUID, err error) (domain.OperationReceipt, bool
 			Status:      domain.ReceiptRejected,
 			ErrorCode:   &code,
 			Message:     strings.TrimPrefix(err.Error(), invdomain.ErrValidation.Error()+": "),
+		}, true
+	case errors.Is(err, rfiddomain.ErrValidation):
+		code := "VALIDATION_ERROR"
+		return domain.OperationReceipt{
+			OperationID: opID,
+			Status:      domain.ReceiptRejected,
+			ErrorCode:   &code,
+			Message:     strings.TrimPrefix(err.Error(), rfiddomain.ErrValidation.Error()+": "),
 		}, true
 	case errors.Is(err, wsdomain.ErrValidation):
 		code := "VALIDATION_ERROR"
@@ -1120,4 +1563,116 @@ type syncQuarantineBatchPayload struct {
 type syncReleaseBatchPayload struct {
 	BatchID         uuid.UUID `json:"batchId"`
 	ExpectedVersion *int      `json:"expectedVersion"`
+}
+
+type syncApplyStarterTemplatePayload struct {
+	Profile string `json:"profile"`
+}
+
+type syncCycleCountLinePayload struct {
+	ID            *uuid.UUID              `json:"id"`
+	ItemID        uuid.UUID               `json:"itemId"`
+	LocationID    *uuid.UUID              `json:"locationId"`
+	CountedQty    *int                    `json:"countedQty"`
+	CaptureMethod invdomain.CaptureMethod `json:"captureMethod"`
+}
+
+type syncSubmitCycleCountPayload struct {
+	CycleCountID uuid.UUID                   `json:"cycleCountId"`
+	LocationID   *uuid.UUID                  `json:"locationId"`
+	ABCScope     *invdomain.ABCScope         `json:"abcScope"`
+	Reason       *string                     `json:"reason"`
+	Lines        []syncCycleCountLinePayload `json:"lines"`
+}
+
+type syncCreateIncidentPayload struct {
+	ID             *uuid.UUID             `json:"id"`
+	IncidentType   invdomain.IncidentType `json:"incidentType"`
+	ItemID         *uuid.UUID             `json:"itemId"`
+	LocationID     *uuid.UUID             `json:"locationId"`
+	RestockOrderID *uuid.UUID             `json:"restockOrderId"`
+	BatchID        *uuid.UUID             `json:"batchId"`
+	ScanSessionID  *uuid.UUID             `json:"scanSessionId"`
+	UnknownEPC     *string                `json:"unknownEpc"`
+	PhotoMediaID   *uuid.UUID             `json:"photoMediaId"`
+	Notes          *string                `json:"notes"`
+}
+
+type syncResolveIncidentPayload struct {
+	IncidentID uuid.UUID                `json:"incidentId"`
+	Status     invdomain.IncidentStatus `json:"status"`
+	Notes      *string                  `json:"notes"`
+}
+
+type syncRestockOrderItemPayload struct {
+	ID                    *uuid.UUID `json:"id"`
+	ItemID                uuid.UUID  `json:"itemId"`
+	DestinationLocationID *uuid.UUID `json:"destinationLocationId"`
+	RequestedQty          int        `json:"requestedQty"`
+	UnitCost              *string    `json:"unitCost"`
+	Currency              *string    `json:"currency"`
+	BatchCode             *string    `json:"batchCode"`
+	ExpiresAt             *string    `json:"expiresAt"`
+}
+
+type syncUpsertRestockOrderPayload struct {
+	OrderID         uuid.UUID                                     `json:"orderId"`
+	ExpectedVersion *int                                          `json:"expectedVersion"`
+	SupplierID      syncOptional[uuid.UUID]                       `json:"supplierId"`
+	BlindReceiving  syncOptional[bool]                            `json:"blindReceiving"`
+	Notes           syncOptional[string]                          `json:"notes"`
+	Status          syncOptional[invdomain.RestockOrderStatus]    `json:"status"`
+	Items           syncOptional[[]syncRestockOrderItemPayload] `json:"items"`
+}
+
+type syncSendRestockOrderPayload struct {
+	OrderID         uuid.UUID `json:"orderId"`
+	ExpectedVersion *int      `json:"expectedVersion"`
+}
+
+type syncReceiveRestockLinePayload struct {
+	OrderItemID           *uuid.UUID              `json:"orderItemId"`
+	ItemID                *uuid.UUID              `json:"itemId"`
+	DestinationLocationID *uuid.UUID              `json:"destinationLocationId"`
+	CountedQty            *int                    `json:"countedQty"`
+	ReceivedQty           *int                    `json:"receivedQty"`
+	CaptureMethod         invdomain.CaptureMethod `json:"captureMethod"`
+	UnitCost              *string                 `json:"unitCost"`
+	Currency              *string                 `json:"currency"`
+	BatchCode             *string                 `json:"batchCode"`
+	ExpiresAt             *string                 `json:"expiresAt"`
+	OperationID           *uuid.UUID              `json:"operationId"`
+}
+
+type syncReceiveRestockOrderPayload struct {
+	OrderID         uuid.UUID                       `json:"orderId"`
+	ExpectedVersion *int                            `json:"expectedVersion"`
+	Lines           []syncReceiveRestockLinePayload `json:"lines"`
+}
+
+type syncRegisterRfidTagPayload struct {
+	ID         *uuid.UUID            `json:"id"`
+	EPC        string                `json:"epc"`
+	TID        *string               `json:"tid"`
+	TagType    rfiddomain.TagType    `json:"tagType"`
+	TargetType rfiddomain.TargetType `json:"targetType"`
+	ItemID     *uuid.UUID            `json:"itemId"`
+	ItemUOMID  *uuid.UUID            `json:"itemUomId"`
+	BatchID    *uuid.UUID            `json:"batchId"`
+	LocationID *uuid.UUID            `json:"locationId"`
+	Status     *rfiddomain.TagStatus `json:"status"`
+}
+
+type syncUpdateRfidTagPayload struct {
+	TagID           uuid.UUID                         `json:"tagId"`
+	ExpectedVersion *int                              `json:"expectedVersion"`
+	EPC             syncOptional[string]              `json:"epc"`
+	TID             syncOptional[string]              `json:"tid"`
+	TagType         syncOptional[rfiddomain.TagType]    `json:"tagType"`
+	TargetType      syncOptional[rfiddomain.TargetType] `json:"targetType"`
+	ItemID          syncOptional[uuid.UUID]           `json:"itemId"`
+	ItemUOMID       syncOptional[uuid.UUID]           `json:"itemUomId"`
+	BatchID         syncOptional[uuid.UUID]           `json:"batchId"`
+	LocationID      syncOptional[uuid.UUID]           `json:"locationId"`
+	Status          syncOptional[rfiddomain.TagStatus]  `json:"status"`
 }

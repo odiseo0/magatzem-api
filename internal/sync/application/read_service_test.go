@@ -12,6 +12,9 @@ import (
 	invdomain "github.com/odiseo0/magatzem-api/internal/inventory/domain"
 	invrepo "github.com/odiseo0/magatzem-api/internal/inventory/repository"
 	"github.com/odiseo0/magatzem-api/internal/platform/dbtest"
+	rfidapp "github.com/odiseo0/magatzem-api/internal/rfid/application"
+	rfiddomain "github.com/odiseo0/magatzem-api/internal/rfid/domain"
+	rfidrepo "github.com/odiseo0/magatzem-api/internal/rfid/repository"
 	syncapp "github.com/odiseo0/magatzem-api/internal/sync/application"
 	syncdomain "github.com/odiseo0/magatzem-api/internal/sync/domain"
 	syncrepo "github.com/odiseo0/magatzem-api/internal/sync/repository"
@@ -231,5 +234,162 @@ func TestSnapshotAndChangesReads(t *testing.T) {
 	}
 	if len(ownerChanges.Changes) != 1 || ownerChanges.Changes[0].EntityType != "workspace_member" {
 		t.Fatalf("expected 1 workspace_member change for owner, got %+v", ownerChanges.Changes)
+	}
+}
+
+func TestReadServiceSnapshot13EntitiesAndRequiresSnapshot(t *testing.T) {
+	pool, ctx := dbtest.OpenEphemeralDB(t, 12)
+	auditRepo := auditrepo.NewPostgresRepository()
+	wsSvc := wsapp.NewService(pool, wsrepo.NewPostgresRepository(), auditRepo)
+	irepo := invrepo.NewPostgresRepository()
+	locSvc := invapp.NewLocationService(pool, irepo, auditRepo, wsSvc)
+	supSvc := invapp.NewSupplierService(pool, irepo, auditRepo, wsSvc)
+	itemSvc := invapp.NewItemService(pool, irepo, auditRepo, wsSvc)
+	movSvc := invapp.NewMovementService(pool, irepo, auditRepo, wsSvc)
+	incSvc := invapp.NewIncidentService(pool, irepo, auditRepo, wsSvc)
+	ccSvc := invapp.NewCycleCountService(pool, irepo, movSvc, auditRepo, wsSvc)
+	restockSvc := invapp.NewRestockService(pool, irepo, movSvc, incSvc, auditRepo, wsSvc)
+	rfidSvc := rfidapp.NewService(pool, rfidrepo.NewPostgresRepository(), auditRepo, wsSvc)
+	readSvc := syncapp.NewReadService(pool, syncrepo.NewPostgresRepository(), wsSvc)
+
+	fixedNow := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	for _, fn := range []func(func() time.Time){
+		locSvc.WithClock, supSvc.WithClock, itemSvc.WithClock, movSvc.WithClock,
+		incSvc.WithClock, ccSvc.WithClock, restockSvc.WithClock, rfidSvc.WithClock, readSvc.WithClock,
+	} {
+		fn(func() time.Time { return fixedNow })
+	}
+
+	ownerID := mustV7(t)
+	wsID := mustV7(t)
+	if _, err := pool.Exec(ctx, `INSERT INTO magatzem.users (id, email, full_name) VALUES ($1, 'snap13@magatzem.test', 'Snap 13')`, ownerID); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO magatzem.workspaces (id, name, time_zone, default_currency) VALUES ($1, 'Snap 13 WS', 'UTC', 'USD')`, wsID); err != nil {
+		t.Fatalf("seed ws: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.workspace_members
+			(id, workspace_id, user_id, role, inventory_read, inventory_use, inventory_manage, analytics_read)
+		VALUES ($1, $2, $3, 'owner', 'granted', 'granted', 'granted', 'granted')
+	`, mustV7(t), wsID, ownerID); err != nil {
+		t.Fatalf("seed member: %v", err)
+	}
+	owner := authdomain.Principal{Kind: authdomain.PrincipalUser, UserID: ownerID}
+
+	loc, err := locSvc.Create(ctx, owner, wsID, invapp.CreateLocationInput{Name: "Rack 13", Code: "R-13", LocationType: invdomain.LocationTypeRack})
+	if err != nil {
+		t.Fatalf("create loc: %v", err)
+	}
+	sup, err := supSvc.Create(ctx, owner, wsID, invapp.CreateSupplierInput{Name: "Sup 13"})
+	if err != nil {
+		t.Fatalf("create sup: %v", err)
+	}
+	item, err := itemSvc.Create(ctx, owner, wsID, invapp.CreateItemInput{
+		Name: "Serum", ItemKind: invdomain.ItemKindExpirableConsumable, Category: "Med", BaseUnit: invdomain.BaseUnitBottle,
+		PreferredSupplierID: &sup.ID, DefaultLocationID: &loc.ID,
+		UOMs: []invapp.ItemUOMWriteInput{{UOMCode: "BOX10", UOMLabel: "Box 10", FactorToBase: 10, UsageRole: invdomain.UOMUsageRolePurchase}},
+	})
+	if err != nil {
+		t.Fatalf("create item: %v", err)
+	}
+
+	// Old movement (> 90 days ago) should be excluded from Snapshot().Movements.
+	oldTime := fixedNow.AddDate(0, 0, -120)
+	bCode := "LOT-13"
+	expDate := "2028-01-01"
+	if _, err := movSvc.Record(ctx, owner, wsID, invapp.RecordMovementInput{
+		ItemID: item.ID, LocationID: loc.ID, MovementKind: invdomain.MovementPurchaseIn, QtyDelta: 5,
+		BatchCode: &bCode, ExpiresAt: &expDate, OccurredAt: &oldTime,
+	}); err != nil {
+		t.Fatalf("old movement: %v", err)
+	}
+	// Recent movement (within 90 days) should be included.
+	if _, err := movSvc.Record(ctx, owner, wsID, invapp.RecordMovementInput{
+		ItemID: item.ID, LocationID: loc.ID, MovementKind: invdomain.MovementUsageOut, QtyDelta: -1,
+	}); err != nil {
+		t.Fatalf("recent movement: %v", err)
+	}
+
+	if _, err := rfidSvc.Create(ctx, owner, wsID, rfidapp.CreateTagInput{
+		EPC: "E280SNAP13", TagType: rfiddomain.TagTypeUHF, TargetType: rfiddomain.TargetItemUnit, ItemID: &item.ID,
+	}); err != nil {
+		t.Fatalf("create rfid tag: %v", err)
+	}
+	if _, err := restockSvc.Create(ctx, owner, wsID, invapp.CreateRestockOrderInput{
+		SupplierID: &sup.ID,
+		Items:      []invapp.RestockOrderItemInput{{ItemID: item.ID, RequestedQty: 5}},
+	}); err != nil {
+		t.Fatalf("create restock order: %v", err)
+	}
+	cc, err := ccSvc.Start(ctx, owner, wsID, invapp.StartCycleCountInput{LocationID: &loc.ID})
+	if err != nil {
+		t.Fatalf("start cycle count: %v", err)
+	}
+	if _, err := incSvc.Create(ctx, owner, wsID, invapp.CreateIncidentInput{
+		IncidentType: invdomain.IncidentDamaged, ItemID: &item.ID, LocationID: &loc.ID,
+	}); err != nil {
+		t.Fatalf("create incident: %v", err)
+	}
+	_ = cc
+
+	snap, err := readSvc.Snapshot(ctx, owner, wsID)
+	if err != nil {
+		t.Fatalf("Snapshot 13: %v", err)
+	}
+	if len(snap.Locations) != 1 || len(snap.Suppliers) != 1 || len(snap.Items) != 1 || len(snap.ItemUOMs) != 1 ||
+		len(snap.StockBalances) != 1 || len(snap.Batches) != 1 || len(snap.RFIDTags) != 1 || len(snap.Movements) != 1 ||
+		len(snap.RestockOrders) != 1 || len(snap.RestockOrderItems) != 1 || len(snap.CycleCounts) != 1 || len(snap.Incidents) != 1 {
+		t.Fatalf("unexpected 13-entity counts: locs=%d sups=%d items=%d uoms=%d bal=%d batches=%d rfid=%d movs=%d ro=%d roi=%d cc=%d inc=%d",
+			len(snap.Locations), len(snap.Suppliers), len(snap.Items), len(snap.ItemUOMs),
+			len(snap.StockBalances), len(snap.Batches), len(snap.RFIDTags), len(snap.Movements),
+			len(snap.RestockOrders), len(snap.RestockOrderItems), len(snap.CycleCounts), len(snap.Incidents))
+	}
+
+	// Cursor > maxSeq returns requiresSnapshot=true cleanly.
+	staleCh, err := readSvc.Changes(ctx, owner, wsID, syncapp.ListChangesInput{Cursor: snap.Cursor + 999, Limit: 50})
+	if err != nil {
+		t.Fatalf("stale Changes: %v", err)
+	}
+	if !staleCh.RequiresSnapshot || staleCh.NextCursor != snap.Cursor || len(staleCh.Changes) != 0 {
+		t.Fatalf("expected requiresSnapshot=true with nextCursor=%d, got %+v", snap.Cursor, staleCh)
+	}
+
+	latest, err := readSvc.LatestCursor(ctx, owner, wsID)
+	if err != nil || latest != snap.Cursor {
+		t.Fatalf("LatestCursor=%d err=%v, want %d", latest, err, snap.Cursor)
+	}
+
+	// Non-owner bounds never leak owner-only members sync_change_log seq numbers.
+	readerID := mustV7(t)
+	if _, err := pool.Exec(ctx, `INSERT INTO magatzem.users (id, email, full_name) VALUES ($1, 'snap13r@magatzem.test', 'Reader 13')`, readerID); err != nil {
+		t.Fatalf("seed reader: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO magatzem.workspace_members
+			(id, workspace_id, user_id, role, inventory_read, inventory_use, inventory_manage, analytics_read)
+		VALUES ($1, $2, $3, 'member', 'granted', 'none', 'none', 'none')
+	`, mustV7(t), wsID, readerID); err != nil {
+		t.Fatalf("seed reader member: %v", err)
+	}
+	if _, err := wsSvc.UpdateMemberPermissions(ctx, owner, wsID, readerID, wsdomain.Permissions{
+		InventoryRead:   wsdomain.PermissionGranted,
+		InventoryUse:    wsdomain.PermissionNone,
+		InventoryManage: wsdomain.PermissionNone,
+		AnalyticsRead:   wsdomain.PermissionNone,
+	}, nil); err != nil {
+		t.Fatalf("UpdateMemberPermissions (members audience seq bump): %v", err)
+	}
+	ownerMax, err := readSvc.LatestCursor(ctx, owner, wsID)
+	if err != nil || ownerMax <= snap.Cursor {
+		t.Fatalf("expected owner LatestCursor > %d after members change, got %d (err=%v)", snap.Cursor, ownerMax, err)
+	}
+	reader := authdomain.Principal{Kind: authdomain.PrincipalUser, UserID: readerID}
+	readerStale, err := readSvc.Changes(ctx, reader, wsID, syncapp.ListChangesInput{Cursor: ownerMax, Limit: 50})
+	if err != nil {
+		t.Fatalf("reader stale Changes: %v", err)
+	}
+	if !readerStale.RequiresSnapshot || readerStale.NextCursor != snap.Cursor {
+		t.Fatalf("reader stale Changes leaked members seq or missed requiresSnapshot: got nextCursor=%d requiresSnapshot=%v (want %d, true)", readerStale.NextCursor, readerStale.RequiresSnapshot, snap.Cursor)
 	}
 }

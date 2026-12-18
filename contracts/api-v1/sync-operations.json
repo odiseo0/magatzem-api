@@ -1,0 +1,329 @@
+{
+  "contractVersion": "1.0.0",
+  "batchLimits": {
+    "maxBatchOperations": 100,
+    "maxDeviceIdBytes": 120,
+    "defaultChangesLimit": 500,
+    "maxChangesLimit": 500
+  },
+  "operations": [
+    {
+      "action": "CreateLocation",
+      "mode": "offline_and_online",
+      "implementedInPhase": 1,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [
+        "inventory:manage"
+      ],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncCreateLocationPayload",
+      "conflictNotes": "Valida unicidad de code/qrToken/rfidEpc y jerarquía máx. 64 niveles sin ciclos."
+    },
+    {
+      "action": "UpdateLocation",
+      "mode": "offline_and_online",
+      "implementedInPhase": 1,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [
+        "inventory:manage"
+      ],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncUpdateLocationPayload",
+      "conflictNotes": "Requiere expectedVersion; devuelve VERSION_CONFLICT ante desfase de versión."
+    },
+    {
+      "action": "CreateSupplier",
+      "mode": "offline_and_online",
+      "implementedInPhase": 1,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [
+        "inventory:manage"
+      ],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncCreateSupplierPayload",
+      "conflictNotes": "Valida unicidad de nombre por workspace."
+    },
+    {
+      "action": "UpdateSupplier",
+      "mode": "offline_and_online",
+      "implementedInPhase": 1,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [
+        "inventory:manage"
+      ],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncUpdateSupplierPayload",
+      "conflictNotes": "Requiere expectedVersion; devuelve VERSION_CONFLICT ante desfase de versión."
+    },
+    {
+      "action": "CreateItem",
+      "mode": "offline_and_online",
+      "implementedInPhase": 1,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [
+        "inventory:manage"
+      ],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncCreateItemPayload",
+      "conflictNotes": "Si incluye photoMediaId, depende en outbox de confirmar la subida en Garage (MEDIA_NOT_CONFIRMED)."
+    },
+    {
+      "action": "UpdateItem",
+      "mode": "offline_and_online",
+      "implementedInPhase": 1,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [
+        "inventory:manage"
+      ],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncUpdateItemPayload",
+      "conflictNotes": "Requiere expectedVersion; impide cambiar itemKind si ya existen lotes o movimientos."
+    },
+    {
+      "action": "UpsertItemUom",
+      "mode": "offline_and_online",
+      "implementedInPhase": 1,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [
+        "inventory:manage"
+      ],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncUpsertItemUomPayload",
+      "conflictNotes": "Soporta expectedVersion opcional y unicidad case-insensitive de uomCode por item."
+    },
+    {
+      "action": "ApplyStarterTemplate",
+      "mode": "offline_and_online",
+      "implementedInPhase": 2,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [
+        "inventory:manage"
+      ],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncApplyStarterTemplatePayload",
+      "conflictNotes": "Idempotente vía templateItemCode (Fase 2)."
+    },
+    {
+      "action": "RecordMovement",
+      "mode": "offline_and_online",
+      "implementedInPhase": 1,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_use",
+        "inventory_manage"
+      ],
+      "requiredScopes": [
+        "inventory:use",
+        "inventory:manage"
+      ],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncRecordMovementPayload",
+      "conflictNotes": "Basado en qtyDelta + FOR UPDATE + FEFO; si provoca saldo < 0 responde conflict (INSUFFICIENT_STOCK). Mermas/ajustes/cambios de activo requieren inventory_manage."
+    },
+    {
+      "action": "SubmitCycleCount",
+      "mode": "offline_and_online",
+      "implementedInPhase": 2,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_use"
+      ],
+      "requiredScopes": [],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncSubmitCycleCountPayload",
+      "conflictNotes": "Solo actor humano; bloquea sobrante sin lote en expirable_consumable con BATCH_REQUIRED_FOR_POSITIVE_ADJUSTMENT (Fase 2)."
+    },
+    {
+      "action": "QuarantineBatch",
+      "mode": "offline_and_online",
+      "implementedInPhase": 1,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [
+        "inventory:manage"
+      ],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncQuarantineBatchPayload",
+      "conflictNotes": "Requiere expectedVersion y quarantineReason obligatorio sobre lotes no agotados ni en cuarentena."
+    },
+    {
+      "action": "ReleaseBatch",
+      "mode": "offline_and_online",
+      "implementedInPhase": 1,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [
+        "inventory:manage"
+      ],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncReleaseBatchPayload",
+      "conflictNotes": "Requiere expectedVersion y rechaza lotes vencidos con EXPIRED_BATCH_BLOCKED."
+    },
+    {
+      "action": "CreateIncident",
+      "mode": "offline_and_online",
+      "implementedInPhase": 2,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_use"
+      ],
+      "requiredScopes": [
+        "inventory:use"
+      ],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncCreateIncidentPayload",
+      "conflictNotes": "Soporta photoMediaId pendiente de subida (Fase 2)."
+    },
+    {
+      "action": "ResolveIncident",
+      "mode": "offline_and_online",
+      "implementedInPhase": 2,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [
+        "inventory:manage"
+      ],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncResolveIncidentPayload",
+      "conflictNotes": "Marca incidencia como resolved o dismissed (Fase 2)."
+    },
+    {
+      "action": "UpsertRestockOrder",
+      "mode": "offline_and_online",
+      "implementedInPhase": 2,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncUpsertRestockOrderPayload",
+      "conflictNotes": "Solo actor humano; gestión de órdenes de reposición con blindReceiving (Fase 2)."
+    },
+    {
+      "action": "SendRestockOrder",
+      "mode": "offline_and_online",
+      "implementedInPhase": 2,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncSendRestockOrderPayload",
+      "conflictNotes": "Solo actor humano; marca orden como sent y registra orderedAt (Fase 2)."
+    },
+    {
+      "action": "ReceiveRestockOrder",
+      "mode": "offline_and_online",
+      "implementedInPhase": 2,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_use"
+      ],
+      "requiredScopes": [],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncReceiveRestockOrderPayload",
+      "conflictNotes": "Solo actor humano; soporta recepción a ciegas offline con conciliación al sincronizar (Fase 2)."
+    },
+    {
+      "action": "RegisterRfidTag",
+      "mode": "offline_and_online",
+      "implementedInPhase": 2,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [
+        "inventory:manage"
+      ],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncRegisterRfidTagPayload",
+      "conflictNotes": "Valida unicidad de epc/tid con DUPLICATE_EPC (Fase 2)."
+    },
+    {
+      "action": "UpdateRfidTag",
+      "mode": "offline_and_online",
+      "implementedInPhase": 2,
+      "syncBatchSupported": true,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [
+        "inventory:manage"
+      ],
+      "payloadSchemaRef": "schemas.json#/$defs/SyncUpdateRfidTagPayload",
+      "conflictNotes": "Requiere expectedVersion sobre la etiqueta RFID (Fase 2)."
+    },
+    {
+      "action": "IngestRfidScanSession",
+      "mode": "online_only",
+      "implementedInPhase": 2,
+      "syncBatchSupported": false,
+      "requiredPermissions": [
+        "inventory_use"
+      ],
+      "requiredScopes": [
+        "inventory:use",
+        "rfid:ingest"
+      ],
+      "conflictNotes": "Endpoint dedicado POST /v1/rfid/scan-sessions; deduplicación de ráfagas + incidencias unknown_rfid_tag."
+    },
+    {
+      "action": "SetMemberPermissions",
+      "mode": "online_only",
+      "implementedInPhase": 1,
+      "syncBatchSupported": false,
+      "requiredPermissions": [
+        "owner"
+      ],
+      "requiredScopes": [],
+      "conflictNotes": "Online-only vía PUT /v1/workspace/members/{userId}/permissions; emite evento en sync_change_log (members)."
+    },
+    {
+      "action": "CreateIntegrationToken",
+      "mode": "online_only",
+      "implementedInPhase": 1,
+      "syncBatchSupported": false,
+      "requiredPermissions": [
+        "owner"
+      ],
+      "requiredScopes": [],
+      "conflictNotes": "Online-only vía POST /v1/integration-tokens; gestión de credenciales externas."
+    },
+    {
+      "action": "RevokeIntegrationToken",
+      "mode": "online_only",
+      "implementedInPhase": 1,
+      "syncBatchSupported": false,
+      "requiredPermissions": [
+        "owner"
+      ],
+      "requiredScopes": [],
+      "conflictNotes": "Online-only vía DELETE /v1/integration-tokens/{tokenId}."
+    },
+    {
+      "action": "ResolveEscalatedSyncConflict",
+      "mode": "online_only",
+      "implementedInPhase": 2,
+      "syncBatchSupported": false,
+      "requiredPermissions": [
+        "inventory_manage"
+      ],
+      "requiredScopes": [],
+      "conflictNotes": "Online-only y solo actor humano; requiere lectura viva de servidor antes de reintentar o descartar."
+    }
+  ]
+}

@@ -44,6 +44,9 @@ func NewService(
 	verifier OIDCVerifier,
 	publicCfg domain.AuthPublicConfig,
 ) *Service {
+	if strings.TrimSpace(publicCfg.ClientID) == "" {
+		publicCfg.ClientID = publicCfg.Audience
+	}
 	return &Service{
 		pool:      pool,
 		repo:      repo,
@@ -118,8 +121,9 @@ func (s *Service) AuthenticateBearer(ctx context.Context, rawToken string) (doma
 			return domain.Principal{}, domain.ErrInvalidToken
 		}
 		return domain.Principal{
-			Kind:   domain.PrincipalUser,
-			UserID: user.ID,
+			Kind:           domain.PrincipalUser,
+			UserID:         user.ID,
+			TokenExpiresAt: claims.ExpiresAt,
 		}, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -148,8 +152,9 @@ func (s *Service) AuthenticateBearer(ctx context.Context, rawToken string) (doma
 		return domain.Principal{}, err
 	}
 	return domain.Principal{
-		Kind:   domain.PrincipalUser,
-		UserID: userID,
+		Kind:           domain.PrincipalUser,
+		UserID:         userID,
+		TokenExpiresAt: provClaims.ExpiresAt,
 	}, nil
 }
 

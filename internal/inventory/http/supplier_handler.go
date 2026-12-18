@@ -67,13 +67,16 @@ func (h *SupplierHandler) listSuppliers(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	page, limit, err := parsePagination(r)
+	q, ok := httputil.ParseStrictQuery(w, r, "q", "status", "page", "limit")
+	if !ok {
+		return
+	}
+	page, limit, err := parsePaginationQuery(q)
 	if err != nil {
 		writeMappedError(w, r, h.logger, err)
 		return
 	}
 
-	q := r.URL.Query()
 	in := application.ListSuppliersInput{
 		Query: q.Get("q"),
 		Page:  page,

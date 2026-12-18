@@ -1,0 +1,109 @@
+{
+  "contractVersion": "1.0.0",
+  "envelopeSchemaRef": "schemas.json#/$defs/ErrorEnvelope",
+  "codes": [
+    {
+      "code": "VALIDATION_ERROR",
+      "httpStatuses": [
+        400,
+        422
+      ],
+      "syncReceiptStatus": "rejected",
+      "description": "Payload inválido, tipos incorrectos o regla de dominio incumplida."
+    },
+    {
+      "code": "UNAUTHORIZED",
+      "httpStatuses": [
+        401
+      ],
+      "description": "Token ausente, expirado o revocado."
+    },
+    {
+      "code": "FORBIDDEN_PERMISSION",
+      "httpStatuses": [
+        403
+      ],
+      "syncReceiptStatus": "rejected",
+      "description": "El usuario o integration_token carece del permiso o scope requerido."
+    },
+    {
+      "code": "NOT_FOUND",
+      "httpStatuses": [
+        404
+      ],
+      "syncReceiptStatus": "rejected",
+      "description": "Recurso inexistente dentro del workspace."
+    },
+    {
+      "code": "VERSION_CONFLICT",
+      "httpStatuses": [
+        409
+      ],
+      "syncReceiptStatus": "conflict",
+      "description": "expectedVersion no coincide con versión actual en servidor."
+    },
+    {
+      "code": "INSUFFICIENT_STOCK",
+      "httpStatuses": [
+        409
+      ],
+      "syncReceiptStatus": "conflict",
+      "description": "El movimiento dejaría saldo negativo en stock_balances o batches."
+    },
+    {
+      "code": "EXPIRED_BATCH_BLOCKED",
+      "httpStatuses": [
+        409
+      ],
+      "syncReceiptStatus": "conflict",
+      "description": "Intento de uso sobre un lote vencido."
+    },
+    {
+      "code": "QUARANTINED_BATCH_BLOCKED",
+      "httpStatuses": [
+        409
+      ],
+      "syncReceiptStatus": "conflict",
+      "description": "Intento de uso sobre un lote en cuarentena."
+    },
+    {
+      "code": "BATCH_REQUIRED_FOR_POSITIVE_ADJUSTMENT",
+      "httpStatuses": [
+        422
+      ],
+      "syncReceiptStatus": "rejected",
+      "description": "Sobrante físico (delta > 0) en artículo expirable_consumable durante conteo cíclico; exige ingreso con lote y vencimiento."
+    },
+    {
+      "code": "DUPLICATE_EPC",
+      "httpStatuses": [
+        409
+      ],
+      "syncReceiptStatus": "rejected",
+      "description": "El epc o tid ya está asignado a una etiqueta activa en el workspace."
+    },
+    {
+      "code": "UNKNOWN_RFID_TAG",
+      "httpStatuses": [
+        422
+      ],
+      "description": "Etiqueta RFID no registrada (en scan-sessions se registra como incidencia sin abortar la sesión)."
+    },
+    {
+      "code": "MEDIA_NOT_CONFIRMED",
+      "httpStatuses": [
+        409
+      ],
+      "syncReceiptStatus": "rejected",
+      "description": "El mediaId referenciado no existe o no fue confirmado en Garage (status <> 'ready')."
+    }
+  ],
+  "fallbackCode": {
+    "code": "INTERNAL_ERROR",
+    "httpStatuses": [
+      500,
+      503
+    ],
+    "description": "Error interno inesperado del servidor."
+  }
+}

@@ -108,20 +108,9 @@ func (h *MovementHandler) recordMovement(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	opID := req.OperationID
-	if rawIdem := strings.TrimSpace(r.Header.Get("Idempotency-Key")); rawIdem != "" {
-		hdrID, err := parseUUIDv7Path(rawIdem, "Idempotency-Key")
-		if err != nil {
-			writeMappedError(w, r, h.logger, err)
-			return
-		}
-		if opID != nil && *opID != hdrID {
-			httputil.WriteError(w, r, http.StatusBadRequest, httputil.CodeValidationError, "Idempotency-Key header does not match operationId in body.", map[string]any{"field": "operationId"})
-			return
-		}
-		if opID == nil {
-			opID = &hdrID
-		}
+	opID, ok := resolveOperationID(w, r, req.OperationID)
+	if !ok {
+		return
 	}
 
 	res, err := h.service.Record(r.Context(), principal, wsID, application.RecordMovementInput{
@@ -166,13 +155,15 @@ func (h *MovementHandler) listItemMovements(w http.ResponseWriter, r *http.Reque
 		writeMappedError(w, r, h.logger, err)
 		return
 	}
-	page, limit, err := parsePagination(r)
+	q, ok := httputil.ParseStrictQuery(w, r, "locationId", "batchId", "movementKind", "page", "limit")
+	if !ok {
+		return
+	}
+	page, limit, err := parsePaginationQuery(q)
 	if err != nil {
 		writeMappedError(w, r, h.logger, err)
 		return
 	}
-
-	q := r.URL.Query()
 	in := application.ListItemMovementsInput{
 		Page:  page,
 		Limit: limit,
@@ -226,13 +217,15 @@ func (h *MovementHandler) listItemBatches(w http.ResponseWriter, r *http.Request
 		writeMappedError(w, r, h.logger, err)
 		return
 	}
-	page, limit, err := parsePagination(r)
+	q, ok := httputil.ParseStrictQuery(w, r, "locationId", "status", "page", "limit")
+	if !ok {
+		return
+	}
+	page, limit, err := parsePaginationQuery(q)
 	if err != nil {
 		writeMappedError(w, r, h.logger, err)
 		return
 	}
-
-	q := r.URL.Query()
 	in := application.ListItemBatchesInput{
 		Page:  page,
 		Limit: limit,

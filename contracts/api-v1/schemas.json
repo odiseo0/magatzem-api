@@ -1,0 +1,7823 @@
+{
+  "$defs": {
+    "ABCClass": {
+      "enum": [
+        "A",
+        "B",
+        "C"
+      ],
+      "type": "string"
+    },
+    "ABCClassificationResult": {
+      "additionalProperties": false,
+      "properties": {
+        "classACount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "classBCount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "classCCount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "currency": {
+          "$ref": "#/$defs/CurrencyISO4217"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ABCSKUEntry"
+          },
+          "type": "array"
+        },
+        "totalConsumptionValue": {
+          "$ref": "#/$defs/DecimalAggregateMoney"
+        },
+        "totalSkus": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "windowDays": {
+          "maximum": 180,
+          "minimum": 90,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "windowDays",
+        "currency",
+        "totalConsumptionValue",
+        "totalSkus",
+        "classACount",
+        "classBCount",
+        "classCCount",
+        "items"
+      ],
+      "type": "object"
+    },
+    "ABCSKUEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "class": {
+          "$ref": "#/$defs/ABCClass"
+        },
+        "consumptionValue": {
+          "$ref": "#/$defs/DecimalAggregateMoney"
+        },
+        "cumulativeSharePct": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "currentQty": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "isStockoutOrLowStock": {
+          "type": "boolean"
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "minStock": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "sku": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "totalOutflowQty": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "valueSharePct": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "itemId",
+        "name",
+        "category",
+        "class",
+        "totalOutflowQty",
+        "consumptionValue",
+        "valueSharePct",
+        "cumulativeSharePct",
+        "currentQty",
+        "minStock",
+        "isStockoutOrLowStock"
+      ],
+      "type": "object"
+    },
+    "ABCScope": {
+      "enum": [
+        "all",
+        "A",
+        "B",
+        "C"
+      ],
+      "type": "string"
+    },
+    "AlertsSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "expiredCount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "expiring30dCount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lowStockCount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "openIncidentsCount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "outOfStockCount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pendingReviewCount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "outOfStockCount",
+        "lowStockCount",
+        "expiredCount",
+        "expiring30dCount",
+        "openIncidentsCount",
+        "pendingReviewCount"
+      ],
+      "type": "object"
+    },
+    "ApplyTemplateResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "defaultLocationCreated": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ItemWithUOMs"
+          },
+          "type": "array"
+        },
+        "itemsCreated": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "itemsSkipped": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "locations": {
+          "items": {
+            "$ref": "#/$defs/Location"
+          },
+          "type": "array"
+        },
+        "profile": {
+          "$ref": "#/$defs/StarterTemplateProfile"
+        },
+        "uomsCreated": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "profile",
+        "defaultLocationCreated",
+        "itemsCreated",
+        "itemsSkipped",
+        "uomsCreated",
+        "locations",
+        "items"
+      ],
+      "type": "object"
+    },
+    "AssetStatus": {
+      "enum": [
+        "operational",
+        "maintenance",
+        "damaged",
+        "retired",
+        "in_sterilization"
+      ],
+      "type": "string"
+    },
+    "AuthPublicConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "audience": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "clientId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "issuerUrl": {
+          "format": "uri",
+          "type": "string"
+        },
+        "provider": {
+          "enum": [
+            "authentik"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "issuerUrl",
+        "audience",
+        "clientId"
+      ],
+      "type": "object"
+    },
+    "BaseUnit": {
+      "enum": [
+        "unit",
+        "box",
+        "pack",
+        "bottle",
+        "roll",
+        "set",
+        "kit",
+        "tray"
+      ],
+      "type": "string"
+    },
+    "Batch": {
+      "additionalProperties": false,
+      "properties": {
+        "batchCode": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/CivilDate"
+        },
+        "expiryBand": {
+          "$ref": "#/$defs/ExpiryBand"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "locationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "qtyRemaining": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "quarantineReason": {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/BatchStatus"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "itemId",
+        "locationId",
+        "batchCode",
+        "expiresAt",
+        "qtyRemaining",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "version"
+      ],
+      "type": "object"
+    },
+    "BatchListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Batch"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "maximum": 1000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "total": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "BatchStatus": {
+      "enum": [
+        "active",
+        "quarantined",
+        "depleted"
+      ],
+      "type": "string"
+    },
+    "CaptureMethod": {
+      "enum": [
+        "manual",
+        "barcode",
+        "qr",
+        "rfid_uhf",
+        "rfid_nfc",
+        "external_api"
+      ],
+      "type": "string"
+    },
+    "CivilDate": {
+      "description": "ISO civil calendar date YYYY-MM-DD (excluding 0001-01-01).",
+      "format": "date",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "type": "string"
+    },
+    "CreateIncidentRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "batchId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "incidentType": {
+          "$ref": "#/$defs/IncidentType"
+        },
+        "itemId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "photoMediaId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "restockOrderId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scanSessionId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unknownEpc": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "incidentType"
+      ],
+      "type": "object"
+    },
+    "CreateIntegrationTokenRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "expiresAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RFC3339UTC"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "$ref": "#/$defs/IntegrationScope"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "scopes"
+      ],
+      "type": "object"
+    },
+    "CreateItemRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "assetStatus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssetStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "barcode": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "baseUnit": {
+          "$ref": "#/$defs/BaseUnit"
+        },
+        "category": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CurrencyISO4217"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "customAttributes": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "defaultLocationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "holdingCostAnnual": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PositiveDecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemKind": {
+          "$ref": "#/$defs/ItemKind"
+        },
+        "lastSalePrice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastUnitCost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maintenanceNotes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minStock": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "nextMaintenanceDate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CivilDate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "orderingCost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "packSizeNote": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parLevel": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "photoMediaId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "preferredSupplierId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "qrToken": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "safetyStockDays": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sku": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecordStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "templateItemCode": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uoms": {
+          "items": {
+            "$ref": "#/$defs/ItemUOMWriteInput"
+          },
+          "maxItems": 32,
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "itemKind",
+        "category",
+        "baseUnit"
+      ],
+      "type": "object"
+    },
+    "CreateLocationRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locationRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocationRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locationType": {
+          "$ref": "#/$defs/LocationType"
+        },
+        "mapX": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalCoord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mapY": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalCoord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "qrToken": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rfidEpc": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecordStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "code",
+        "locationType"
+      ],
+      "type": "object"
+    },
+    "CreateRFIDTagRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "batchId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "epc": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemUomId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RFIDTagStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tagType": {
+          "$ref": "#/$defs/RFIDTagType"
+        },
+        "targetType": {
+          "$ref": "#/$defs/RFIDTargetType"
+        },
+        "tid": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "epc",
+        "tagType",
+        "targetType"
+      ],
+      "type": "object"
+    },
+    "CreateRestockOrderRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "blindReceiving": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/RestockOrderItemInput"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "supplierId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "CreateSupplierRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "avgLeadTimeDays": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "email": {
+          "anyOf": [
+            {
+              "maxLength": 320,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phone": {
+          "anyOf": [
+            {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phoneCode": {
+          "anyOf": [
+            {
+              "maxLength": 16,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecordStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "CreatedIntegrationToken": {
+      "additionalProperties": false,
+      "properties": {
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "createdByUserId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "lastUsedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "name": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "$ref": "#/$defs/IntegrationScope"
+          },
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "revoked"
+          ],
+          "type": "string"
+        },
+        "token": {
+          "maxLength": 256,
+          "minLength": 16,
+          "type": "string"
+        },
+        "tokenPrefix": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "name",
+        "tokenPrefix",
+        "scopes",
+        "status",
+        "createdByUserId",
+        "createdAt",
+        "updatedAt",
+        "token"
+      ],
+      "type": "object"
+    },
+    "CurrencyISO4217": {
+      "pattern": "^[A-Z]{3}$",
+      "type": "string"
+    },
+    "CycleCount": {
+      "additionalProperties": false,
+      "properties": {
+        "abcScope": {
+          "$ref": "#/$defs/ABCScope"
+        },
+        "completedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "locationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "startedByUserId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "status": {
+          "$ref": "#/$defs/CycleCountStatus"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "abcScope",
+        "status",
+        "startedByUserId",
+        "createdAt",
+        "updatedAt",
+        "version"
+      ],
+      "type": "object"
+    },
+    "CycleCountLine": {
+      "additionalProperties": false,
+      "properties": {
+        "countedQty": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cycleCountId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "delta": {
+          "maximum": 2147483647,
+          "minimum": -2147483647,
+          "type": "integer"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "locationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "resolution": {
+          "$ref": "#/$defs/CycleCountLineResolution"
+        },
+        "systemQtySnapshot": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "cycleCountId",
+        "itemId",
+        "locationId",
+        "systemQtySnapshot",
+        "countedQty",
+        "delta",
+        "resolution"
+      ],
+      "type": "object"
+    },
+    "CycleCountLineInput": {
+      "additionalProperties": false,
+      "properties": {
+        "captureMethod": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CaptureMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "countedQty": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "locationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "itemId",
+        "countedQty"
+      ],
+      "type": "object"
+    },
+    "CycleCountLineResolution": {
+      "enum": [
+        "unchanged",
+        "adjusted",
+        "pending_batch_intake",
+        "incident"
+      ],
+      "type": "string"
+    },
+    "CycleCountStatus": {
+      "enum": [
+        "in_progress",
+        "completed",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "CycleCountWithLines": {
+      "additionalProperties": false,
+      "properties": {
+        "abcScope": {
+          "$ref": "#/$defs/ABCScope"
+        },
+        "completedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/CycleCountLine"
+          },
+          "type": "array"
+        },
+        "locationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "movements": {
+          "items": {
+            "$ref": "#/$defs/Movement"
+          },
+          "type": "array"
+        },
+        "startedByUserId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "status": {
+          "$ref": "#/$defs/CycleCountStatus"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "abcScope",
+        "status",
+        "startedByUserId",
+        "createdAt",
+        "updatedAt",
+        "version",
+        "lines",
+        "movements"
+      ],
+      "type": "object"
+    },
+    "DecimalAggregateMoney": {
+      "description": "Exact non-negative arbitrary-precision aggregate monetary string without float64.",
+      "pattern": "^(0|[1-9][0-9]{0,23})\\.[0-9]{2}$",
+      "type": "string"
+    },
+    "DecimalCoord": {
+      "description": "Exact NUMERIC(8,2) warehouse floor coordinate string.",
+      "pattern": "^-?(0|[1-9][0-9]{0,5})(\\.[0-9]{1,2})?$",
+      "type": "string"
+    },
+    "DecimalMoney": {
+      "description": "Exact non-negative NUMERIC(12,2) monetary string without float64.",
+      "pattern": "^(0|[1-9][0-9]{0,9})\\.[0-9]{2}$",
+      "type": "string"
+    },
+    "ErrorBody": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "details": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "message": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "requestId"
+      ],
+      "type": "object"
+    },
+    "ErrorCode": {
+      "enum": [
+        "VALIDATION_ERROR",
+        "UNAUTHORIZED",
+        "FORBIDDEN_PERMISSION",
+        "NOT_FOUND",
+        "VERSION_CONFLICT",
+        "INSUFFICIENT_STOCK",
+        "EXPIRED_BATCH_BLOCKED",
+        "QUARANTINED_BATCH_BLOCKED",
+        "BATCH_REQUIRED_FOR_POSITIVE_ADJUSTMENT",
+        "DUPLICATE_EPC",
+        "UNKNOWN_RFID_TAG",
+        "MEDIA_NOT_CONFIRMED",
+        "INTERNAL_ERROR"
+      ],
+      "type": "string"
+    },
+    "ErrorEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/ErrorBody"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "type": "object"
+    },
+    "ExpiryBand": {
+      "enum": [
+        "expired",
+        "expiring_30d",
+        "expiring_60d",
+        "expiring_90d",
+        "valid"
+      ],
+      "type": "string"
+    },
+    "HealthResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "ok"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "Incident": {
+      "additionalProperties": false,
+      "properties": {
+        "actorUserId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "batchId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "incidentType": {
+          "$ref": "#/$defs/IncidentType"
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "locationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "notes": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "photoMediaId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "resolvedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "resolvedByUserId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "restockOrderId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "scanSessionId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "status": {
+          "$ref": "#/$defs/IncidentStatus"
+        },
+        "unknownEpc": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "incidentType",
+        "status",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "IncidentListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Incident"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "maximum": 1000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "total": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "IncidentStatus": {
+      "enum": [
+        "open",
+        "resolved",
+        "dismissed"
+      ],
+      "type": "string"
+    },
+    "IncidentType": {
+      "enum": [
+        "damaged",
+        "missing_barcode",
+        "unlisted_item",
+        "quantity_mismatch",
+        "expired",
+        "unknown_rfid_tag"
+      ],
+      "type": "string"
+    },
+    "IngestScanSessionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "antennaId": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "captureMethod": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScanCaptureMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "capturedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RFC3339UTC"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "direction": {
+          "$ref": "#/$defs/ScanDirection"
+        },
+        "locationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "operationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readerId": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reads": {
+          "items": {
+            "$ref": "#/$defs/ScanReadInput"
+          },
+          "maxItems": 5000,
+          "minItems": 1,
+          "type": "array"
+        },
+        "sourceApp": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "targetLocationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sourceApp",
+        "readerId",
+        "direction",
+        "locationId",
+        "reads"
+      ],
+      "type": "object"
+    },
+    "IntegrationScope": {
+      "enum": [
+        "rfid:ingest",
+        "inventory:read",
+        "inventory:use",
+        "inventory:manage"
+      ],
+      "type": "string"
+    },
+    "IntegrationTokenListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/IntegrationTokenView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "IntegrationTokenView": {
+      "additionalProperties": false,
+      "properties": {
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "createdByUserId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "lastUsedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "name": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "$ref": "#/$defs/IntegrationScope"
+          },
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "revoked"
+          ],
+          "type": "string"
+        },
+        "tokenPrefix": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "name",
+        "tokenPrefix",
+        "scopes",
+        "status",
+        "createdByUserId",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "Item": {
+      "additionalProperties": false,
+      "properties": {
+        "assetStatus": {
+          "$ref": "#/$defs/AssetStatus"
+        },
+        "barcode": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "baseUnit": {
+          "$ref": "#/$defs/BaseUnit"
+        },
+        "category": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "currency": {
+          "$ref": "#/$defs/CurrencyISO4217"
+        },
+        "customAttributes": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "defaultLocationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "holdingCostAnnual": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "itemKind": {
+          "$ref": "#/$defs/ItemKind"
+        },
+        "lastSalePrice": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "lastUnitCost": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "maintenanceNotes": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "minStock": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "nextMaintenanceDate": {
+          "$ref": "#/$defs/CivilDate"
+        },
+        "notes": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "orderingCost": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "packSizeNote": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "parLevel": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "photoMediaId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "preferredSupplierId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "qrToken": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "safetyStockDays": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sku": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/RecordStatus"
+        },
+        "templateItemCode": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "qrToken",
+        "name",
+        "itemKind",
+        "category",
+        "customAttributes",
+        "baseUnit",
+        "minStock",
+        "parLevel",
+        "safetyStockDays",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "version"
+      ],
+      "type": "object"
+    },
+    "ItemAlertStatus": {
+      "enum": [
+        "out_of_stock",
+        "low_stock",
+        "ok"
+      ],
+      "type": "string"
+    },
+    "ItemDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "alertStatus": {
+          "$ref": "#/$defs/ItemAlertStatus"
+        },
+        "assetStatus": {
+          "$ref": "#/$defs/AssetStatus"
+        },
+        "barcode": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "baseUnit": {
+          "$ref": "#/$defs/BaseUnit"
+        },
+        "batches": {
+          "items": {
+            "$ref": "#/$defs/Batch"
+          },
+          "type": "array"
+        },
+        "category": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "currency": {
+          "$ref": "#/$defs/CurrencyISO4217"
+        },
+        "customAttributes": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "defaultLocationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "holdingCostAnnual": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "itemKind": {
+          "$ref": "#/$defs/ItemKind"
+        },
+        "lastSalePrice": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "lastUnitCost": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "maintenanceNotes": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "minStock": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "nextMaintenanceDate": {
+          "$ref": "#/$defs/CivilDate"
+        },
+        "notes": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "orderingCost": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "packSizeNote": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "parLevel": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "photoMediaId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "preferredSupplierId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "qrToken": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "rfidTags": {
+          "items": {
+            "$ref": "#/$defs/RFIDTagSummary"
+          },
+          "type": "array"
+        },
+        "safetyStockDays": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sku": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/RecordStatus"
+        },
+        "stockBalances": {
+          "items": {
+            "$ref": "#/$defs/StockBalance"
+          },
+          "type": "array"
+        },
+        "templateItemCode": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "totalQtyOnHand": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "uoms": {
+          "items": {
+            "$ref": "#/$defs/ItemUOM"
+          },
+          "type": "array"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "qrToken",
+        "name",
+        "itemKind",
+        "category",
+        "customAttributes",
+        "baseUnit",
+        "minStock",
+        "parLevel",
+        "safetyStockDays",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "version",
+        "totalQtyOnHand",
+        "alertStatus",
+        "uoms",
+        "stockBalances",
+        "batches",
+        "rfidTags"
+      ],
+      "type": "object"
+    },
+    "ItemKind": {
+      "enum": [
+        "consumable",
+        "expirable_consumable",
+        "reusable_asset"
+      ],
+      "type": "string"
+    },
+    "ItemListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ItemSummary"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "maximum": 1000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "total": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "ItemLookupMatchBy": {
+      "enum": [
+        "item_barcode",
+        "uom_barcode",
+        "item_qr_token"
+      ],
+      "type": "string"
+    },
+    "ItemLookupResult": {
+      "additionalProperties": false,
+      "properties": {
+        "factorToBase": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "item": {
+          "$ref": "#/$defs/Item"
+        },
+        "matchedBy": {
+          "$ref": "#/$defs/ItemLookupMatchBy"
+        },
+        "matchedUom": {
+          "$ref": "#/$defs/ItemUOM"
+        }
+      },
+      "required": [
+        "item",
+        "matchedBy",
+        "factorToBase"
+      ],
+      "type": "object"
+    },
+    "ItemSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "alertStatus": {
+          "$ref": "#/$defs/ItemAlertStatus"
+        },
+        "assetStatus": {
+          "$ref": "#/$defs/AssetStatus"
+        },
+        "barcode": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "baseUnit": {
+          "$ref": "#/$defs/BaseUnit"
+        },
+        "category": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "currency": {
+          "$ref": "#/$defs/CurrencyISO4217"
+        },
+        "customAttributes": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "defaultLocationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "holdingCostAnnual": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "itemKind": {
+          "$ref": "#/$defs/ItemKind"
+        },
+        "lastSalePrice": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "lastUnitCost": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "maintenanceNotes": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "minStock": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "nextMaintenanceDate": {
+          "$ref": "#/$defs/CivilDate"
+        },
+        "notes": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "orderingCost": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "packSizeNote": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "parLevel": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "photoMediaId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "preferredSupplierId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "qrToken": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "safetyStockDays": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sku": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/RecordStatus"
+        },
+        "templateItemCode": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "totalQtyOnHand": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "qrToken",
+        "name",
+        "itemKind",
+        "category",
+        "customAttributes",
+        "baseUnit",
+        "minStock",
+        "parLevel",
+        "safetyStockDays",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "version",
+        "totalQtyOnHand",
+        "alertStatus"
+      ],
+      "type": "object"
+    },
+    "ItemUOM": {
+      "additionalProperties": false,
+      "properties": {
+        "barcode": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "factorToBase": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "uomCode": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "uomLabel": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "usageRole": {
+          "$ref": "#/$defs/UOMUsageRole"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "itemId",
+        "uomCode",
+        "uomLabel",
+        "factorToBase",
+        "usageRole",
+        "createdAt",
+        "updatedAt",
+        "version"
+      ],
+      "type": "object"
+    },
+    "ItemUOMWriteInput": {
+      "additionalProperties": false,
+      "properties": {
+        "barcode": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "factorToBase": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uomCode": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "uomLabel": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "usageRole": {
+          "$ref": "#/$defs/UOMUsageRole"
+        }
+      },
+      "required": [
+        "uomCode",
+        "uomLabel",
+        "factorToBase",
+        "usageRole"
+      ],
+      "type": "object"
+    },
+    "ItemWithUOMs": {
+      "additionalProperties": false,
+      "properties": {
+        "assetStatus": {
+          "$ref": "#/$defs/AssetStatus"
+        },
+        "barcode": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "baseUnit": {
+          "$ref": "#/$defs/BaseUnit"
+        },
+        "category": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "currency": {
+          "$ref": "#/$defs/CurrencyISO4217"
+        },
+        "customAttributes": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "defaultLocationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "holdingCostAnnual": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "itemKind": {
+          "$ref": "#/$defs/ItemKind"
+        },
+        "lastSalePrice": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "lastUnitCost": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "maintenanceNotes": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "minStock": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "nextMaintenanceDate": {
+          "$ref": "#/$defs/CivilDate"
+        },
+        "notes": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "orderingCost": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "packSizeNote": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "parLevel": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "photoMediaId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "preferredSupplierId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "qrToken": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "safetyStockDays": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sku": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/RecordStatus"
+        },
+        "templateItemCode": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "uoms": {
+          "items": {
+            "$ref": "#/$defs/ItemUOM"
+          },
+          "type": "array"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "qrToken",
+        "name",
+        "itemKind",
+        "category",
+        "customAttributes",
+        "baseUnit",
+        "minStock",
+        "parLevel",
+        "safetyStockDays",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "version",
+        "uoms"
+      ],
+      "type": "object"
+    },
+    "Location": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "locationRole": {
+          "$ref": "#/$defs/LocationRole"
+        },
+        "locationType": {
+          "$ref": "#/$defs/LocationType"
+        },
+        "mapX": {
+          "$ref": "#/$defs/DecimalCoord"
+        },
+        "mapY": {
+          "$ref": "#/$defs/DecimalCoord"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "parentId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "qrToken": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "rfidEpc": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/RecordStatus"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "name",
+        "code",
+        "locationType",
+        "locationRole",
+        "qrToken",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "version"
+      ],
+      "type": "object"
+    },
+    "LocationListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Location"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "maximum": 1000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "total": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "LocationNode": {
+      "additionalProperties": false,
+      "properties": {
+        "children": {
+          "items": {
+            "$ref": "#/$defs/LocationNode"
+          },
+          "type": "array"
+        },
+        "code": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "locationRole": {
+          "$ref": "#/$defs/LocationRole"
+        },
+        "locationType": {
+          "$ref": "#/$defs/LocationType"
+        },
+        "mapX": {
+          "$ref": "#/$defs/DecimalCoord"
+        },
+        "mapY": {
+          "$ref": "#/$defs/DecimalCoord"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "parentId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "qrToken": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "rfidEpc": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/RecordStatus"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "name",
+        "code",
+        "locationType",
+        "locationRole",
+        "qrToken",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "version",
+        "children"
+      ],
+      "type": "object"
+    },
+    "LocationRole": {
+      "enum": [
+        "pick_face",
+        "reserve",
+        "dock",
+        "quarantine",
+        "transit"
+      ],
+      "type": "string"
+    },
+    "LocationTreeResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/LocationNode"
+          },
+          "type": "array"
+        },
+        "total": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total"
+      ],
+      "type": "object"
+    },
+    "LocationType": {
+      "enum": [
+        "warehouse",
+        "zone",
+        "aisle",
+        "rack",
+        "bin"
+      ],
+      "type": "string"
+    },
+    "MediaAsset": {
+      "additionalProperties": false,
+      "properties": {
+        "byteSize": {
+          "format": "int64",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "confirmedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RFC3339UTC"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "createdByUserId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "mimeType": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "purpose": {
+          "$ref": "#/$defs/MediaPurpose"
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/MediaStatus"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "purpose",
+        "mimeType",
+        "byteSize",
+        "status",
+        "createdByUserId",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "MediaPurpose": {
+      "enum": [
+        "item_photo",
+        "incident_photo",
+        "document"
+      ],
+      "type": "string"
+    },
+    "MediaStatus": {
+      "enum": [
+        "pending_upload",
+        "ready",
+        "deleted"
+      ],
+      "type": "string"
+    },
+    "Member": {
+      "additionalProperties": false,
+      "properties": {
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "email": {
+          "maxLength": 320,
+          "minLength": 1,
+          "type": "string"
+        },
+        "fullName": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "permissions": {
+          "$ref": "#/$defs/Permissions"
+        },
+        "role": {
+          "enum": [
+            "owner",
+            "member"
+          ],
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "revoked"
+          ],
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "userId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "userStatus": {
+          "enum": [
+            "active",
+            "disabled"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "userId",
+        "email",
+        "fullName",
+        "userStatus",
+        "role",
+        "permissions",
+        "status",
+        "version",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "MemberListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Member"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "Movement": {
+      "additionalProperties": false,
+      "properties": {
+        "actorUserId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "batchId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "captureMethod": {
+          "$ref": "#/$defs/CaptureMethod"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "currency": {
+          "$ref": "#/$defs/CurrencyISO4217"
+        },
+        "cycleCountId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "integrationTokenId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "locationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "movementKind": {
+          "$ref": "#/$defs/MovementKind"
+        },
+        "occurredAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "operationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "qtyAfter": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "qtyBefore": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "qtyDelta": {
+          "maximum": 2147483647,
+          "minimum": -2147483647,
+          "type": "integer"
+        },
+        "reason": {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        },
+        "restockOrderId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "rfidTagId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "scanSessionId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "targetLocationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "unitCost": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "unitSalePrice": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "itemId",
+        "locationId",
+        "movementKind",
+        "captureMethod",
+        "qtyDelta",
+        "qtyBefore",
+        "qtyAfter",
+        "occurredAt",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "MovementKind": {
+      "enum": [
+        "purchase_in",
+        "usage_out",
+        "sale_out",
+        "transfer_out",
+        "transfer_in",
+        "cycle_count_adjustment",
+        "waste_expired",
+        "waste_damaged",
+        "shrinkage",
+        "return_in",
+        "asset_status_change"
+      ],
+      "type": "string"
+    },
+    "MovementListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Movement"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "maximum": 1000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "total": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "PermissionLevel": {
+      "enum": [
+        "none",
+        "granted"
+      ],
+      "type": "string"
+    },
+    "Permissions": {
+      "additionalProperties": false,
+      "properties": {
+        "analyticsRead": {
+          "$ref": "#/$defs/PermissionLevel"
+        },
+        "inventoryManage": {
+          "$ref": "#/$defs/PermissionLevel"
+        },
+        "inventoryRead": {
+          "$ref": "#/$defs/PermissionLevel"
+        },
+        "inventoryUse": {
+          "$ref": "#/$defs/PermissionLevel"
+        }
+      },
+      "required": [
+        "inventoryRead",
+        "inventoryUse",
+        "inventoryManage",
+        "analyticsRead"
+      ],
+      "type": "object"
+    },
+    "PositiveDecimalMoney": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        {
+          "not": {
+            "const": "0.00"
+          }
+        }
+      ],
+      "description": "Exact strictly positive (> 0.00) NUMERIC(12,2) monetary string without float64."
+    },
+    "PresignDownloadResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "downloadUrl": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "type": "string"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "mediaId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "mediaId",
+        "downloadUrl",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "PresignUploadRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "byteSize": {
+          "maximum": 26214400,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "mediaId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mimeType": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "purpose": {
+          "$ref": "#/$defs/MediaPurpose"
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-fA-F]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "purpose",
+        "mimeType",
+        "byteSize"
+      ],
+      "type": "object"
+    },
+    "PresignUploadResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "expiresAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "mediaId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "requiredHeaders": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "uploadUrl": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "mediaId",
+        "uploadUrl",
+        "expiresAt",
+        "requiredHeaders"
+      ],
+      "type": "object"
+    },
+    "QuarantineBatchRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedVersion": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "quarantineReason": {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "expectedVersion",
+        "quarantineReason"
+      ],
+      "type": "object"
+    },
+    "RFC3339UTC": {
+      "description": "RFC 3339 timestamp in UTC.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "RFIDTag": {
+      "additionalProperties": false,
+      "properties": {
+        "assignedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "batchId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "epc": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "itemUomId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "lastSeenAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "locationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "status": {
+          "$ref": "#/$defs/RFIDTagStatus"
+        },
+        "tagType": {
+          "$ref": "#/$defs/RFIDTagType"
+        },
+        "targetType": {
+          "$ref": "#/$defs/RFIDTargetType"
+        },
+        "tid": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "epc",
+        "tagType",
+        "targetType",
+        "status",
+        "assignedAt",
+        "createdAt",
+        "updatedAt",
+        "version"
+      ],
+      "type": "object"
+    },
+    "RFIDTagStatus": {
+      "enum": [
+        "active",
+        "dispatched",
+        "detached",
+        "damaged",
+        "lost"
+      ],
+      "type": "string"
+    },
+    "RFIDTagSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "assignedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "batchId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "epc": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "itemUomId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "lastSeenAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "locationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "status": {
+          "$ref": "#/$defs/RFIDTagStatus"
+        },
+        "tagType": {
+          "$ref": "#/$defs/RFIDTagType"
+        },
+        "targetType": {
+          "$ref": "#/$defs/RFIDTargetType"
+        },
+        "tid": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "epc",
+        "tagType",
+        "targetType",
+        "status",
+        "assignedAt"
+      ],
+      "type": "object"
+    },
+    "RFIDTagType": {
+      "enum": [
+        "uhf",
+        "nfc"
+      ],
+      "type": "string"
+    },
+    "RFIDTargetType": {
+      "enum": [
+        "item_unit",
+        "item_uom_pack",
+        "batch",
+        "reusable_asset",
+        "location"
+      ],
+      "type": "string"
+    },
+    "ReceiveRestockLineInput": {
+      "additionalProperties": false,
+      "properties": {
+        "batchCode": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "captureMethod": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CaptureMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "countedQty": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CurrencyISO4217"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "destinationLocationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CivilDate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "orderItemId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "receivedQty": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unitCost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ReceiveRestockOrderRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/ReceiveRestockLineInput"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "operationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "lines"
+      ],
+      "type": "object"
+    },
+    "ReceiveRestockOrderResult": {
+      "additionalProperties": false,
+      "properties": {
+        "blindReceiving": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "createdByUserId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "incidents": {
+          "items": {
+            "$ref": "#/$defs/Incident"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/RestockOrderItem"
+          },
+          "type": "array"
+        },
+        "movements": {
+          "items": {
+            "$ref": "#/$defs/Movement"
+          },
+          "type": "array"
+        },
+        "notes": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "orderedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "receivedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "status": {
+          "$ref": "#/$defs/RestockOrderStatus"
+        },
+        "supplierId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "status",
+        "blindReceiving",
+        "createdByUserId",
+        "createdAt",
+        "updatedAt",
+        "version",
+        "items",
+        "movements",
+        "incidents"
+      ],
+      "type": "object"
+    },
+    "RecordMovementKind": {
+      "enum": [
+        "purchase_in",
+        "usage_out",
+        "sale_out",
+        "transfer_out",
+        "cycle_count_adjustment",
+        "waste_expired",
+        "waste_damaged",
+        "shrinkage",
+        "return_in",
+        "asset_status_change"
+      ],
+      "type": "string"
+    },
+    "RecordMovementRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "batchCode": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "batchId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "captureMethod": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CaptureMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CurrencyISO4217"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CivilDate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "locationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "movementKind": {
+          "$ref": "#/$defs/RecordMovementKind"
+        },
+        "newAssetStatus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssetStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "occurredAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RFC3339UTC"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "qtyDelta": {
+          "maximum": 2147483647,
+          "minimum": -2147483647,
+          "type": "integer"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rfidTagId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "targetLocationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unitCost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unitSalePrice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "itemId",
+        "locationId",
+        "movementKind",
+        "qtyDelta"
+      ],
+      "type": "object"
+    },
+    "RecordMovementResult": {
+      "additionalProperties": false,
+      "properties": {
+        "batches": {
+          "items": {
+            "$ref": "#/$defs/Batch"
+          },
+          "type": "array"
+        },
+        "item": {
+          "$ref": "#/$defs/Item"
+        },
+        "movements": {
+          "items": {
+            "$ref": "#/$defs/Movement"
+          },
+          "type": "array"
+        },
+        "stockBalances": {
+          "items": {
+            "$ref": "#/$defs/StockBalance"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "movements",
+        "stockBalances"
+      ],
+      "type": "object"
+    },
+    "RecordStatus": {
+      "enum": [
+        "active",
+        "inactive"
+      ],
+      "type": "string"
+    },
+    "RejectedScanEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "epc": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "errorCode": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "epc",
+        "errorCode",
+        "message"
+      ],
+      "type": "object"
+    },
+    "ReleaseBatchRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedVersion": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "expectedVersion"
+      ],
+      "type": "object"
+    },
+    "ReplenishmentRecommendation": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "currentMinStock": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "currentParLevel": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "currentQty": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dailyConsumption": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "leadTimeDays": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "recommendedMinStock": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "recommendedOrderQty": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "safetyStockDays": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sku": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "itemId",
+        "name",
+        "category",
+        "dailyConsumption",
+        "leadTimeDays",
+        "safetyStockDays",
+        "currentMinStock",
+        "recommendedMinStock",
+        "currentParLevel",
+        "currentQty",
+        "recommendedOrderQty"
+      ],
+      "type": "object"
+    },
+    "ReplenishmentRecommendationsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ReplenishmentRecommendation"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "ResolveIncidentRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "resolved",
+            "dismissed"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "ResolveSyncConflictRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "note": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "replacementOperationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolution": {
+          "$ref": "#/$defs/SyncConflictResolution"
+        }
+      },
+      "required": [
+        "resolution"
+      ],
+      "type": "object"
+    },
+    "ResolveSyncConflictResult": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "maxLength": 80,
+          "minLength": 1,
+          "type": "string"
+        },
+        "note": {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        },
+        "operationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "pendingReviewCount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "replacementOperationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "resolution": {
+          "$ref": "#/$defs/SyncConflictResolution"
+        },
+        "resolvedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "resolvedByUserId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "status": {
+          "$ref": "#/$defs/SyncReceiptStatus"
+        }
+      },
+      "required": [
+        "operationId",
+        "action",
+        "status",
+        "resolution",
+        "resolvedByUserId",
+        "resolvedAt",
+        "pendingReviewCount"
+      ],
+      "type": "object"
+    },
+    "RestockOrder": {
+      "additionalProperties": false,
+      "properties": {
+        "blindReceiving": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "createdByUserId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "notes": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "orderedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "receivedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "status": {
+          "$ref": "#/$defs/RestockOrderStatus"
+        },
+        "supplierId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "status",
+        "blindReceiving",
+        "createdByUserId",
+        "createdAt",
+        "updatedAt",
+        "version"
+      ],
+      "type": "object"
+    },
+    "RestockOrderItem": {
+      "additionalProperties": false,
+      "properties": {
+        "batchCode": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "countedQty": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "currency": {
+          "$ref": "#/$defs/CurrencyISO4217"
+        },
+        "destinationLocationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "discrepancyQty": {
+          "maximum": 2147483647,
+          "minimum": -2147483647,
+          "type": "integer"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/CivilDate"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "orderId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "receivedQty": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "requestedQty": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "unitCost": {
+          "$ref": "#/$defs/DecimalMoney"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "orderId",
+        "itemId",
+        "requestedQty",
+        "receivedQty"
+      ],
+      "type": "object"
+    },
+    "RestockOrderItemInput": {
+      "additionalProperties": false,
+      "properties": {
+        "batchCode": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CurrencyISO4217"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "destinationLocationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CivilDate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "requestedQty": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "unitCost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "itemId",
+        "requestedQty"
+      ],
+      "type": "object"
+    },
+    "RestockOrderListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/RestockOrderWithItems"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "maximum": 1000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "total": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "RestockOrderStatus": {
+      "enum": [
+        "draft",
+        "sent",
+        "receiving",
+        "received",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "RestockOrderWithItems": {
+      "additionalProperties": false,
+      "properties": {
+        "blindReceiving": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "createdByUserId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/RestockOrderItem"
+          },
+          "type": "array"
+        },
+        "notes": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "orderedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "receivedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "status": {
+          "$ref": "#/$defs/RestockOrderStatus"
+        },
+        "supplierId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "status",
+        "blindReceiving",
+        "createdByUserId",
+        "createdAt",
+        "updatedAt",
+        "version",
+        "items"
+      ],
+      "type": "object"
+    },
+    "RestockSuggestionGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "avgLeadTimeDays": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/RestockSuggestionItem"
+          },
+          "type": "array"
+        },
+        "phone": {
+          "maxLength": 40,
+          "minLength": 1,
+          "type": "string"
+        },
+        "phoneCode": {
+          "maxLength": 16,
+          "minLength": 1,
+          "type": "string"
+        },
+        "supplierId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "supplierName": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "RestockSuggestionItem": {
+      "additionalProperties": false,
+      "properties": {
+        "baseUnit": {
+          "$ref": "#/$defs/BaseUnit"
+        },
+        "currentQty": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "defaultLocationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "minStock": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "parLevel": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sku": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "suggestedQty": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "itemId",
+        "name",
+        "baseUnit",
+        "currentQty",
+        "minStock",
+        "parLevel",
+        "suggestedQty"
+      ],
+      "type": "object"
+    },
+    "RestockSuggestionsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/RestockSuggestionGroup"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "groups"
+      ],
+      "type": "object"
+    },
+    "ScanCaptureMethod": {
+      "enum": [
+        "barcode",
+        "qr",
+        "rfid_uhf",
+        "rfid_nfc"
+      ],
+      "type": "string"
+    },
+    "ScanDirection": {
+      "enum": [
+        "in",
+        "out",
+        "transfer",
+        "cycle_count"
+      ],
+      "type": "string"
+    },
+    "ScanMovementCreated": {
+      "additionalProperties": false,
+      "properties": {
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "movementId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "qtyDelta": {
+          "maximum": 2147483647,
+          "minimum": -2147483647,
+          "type": "integer"
+        },
+        "rfidTagId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "movementId",
+        "itemId",
+        "qtyDelta"
+      ],
+      "type": "object"
+    },
+    "ScanReadInput": {
+      "additionalProperties": false,
+      "properties": {
+        "epc": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "rssi": {
+          "anyOf": [
+            {
+              "maximum": 50,
+              "minimum": -150,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seenAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RFC3339UTC"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tid": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "epc"
+      ],
+      "type": "object"
+    },
+    "ScanSessionResult": {
+      "additionalProperties": false,
+      "properties": {
+        "appliedCount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deduplicatedCount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "movementsCreated": {
+          "items": {
+            "$ref": "#/$defs/ScanMovementCreated"
+          },
+          "type": "array"
+        },
+        "rawTagCount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rejectedCount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rejectedTags": {
+          "items": {
+            "$ref": "#/$defs/RejectedScanEvent"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "status": {
+          "$ref": "#/$defs/ScanSessionStatus"
+        },
+        "unknownTagCount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unknownTags": {
+          "items": {
+            "$ref": "#/$defs/UnknownTagIncident"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sessionId",
+        "status",
+        "rawTagCount",
+        "deduplicatedCount",
+        "appliedCount",
+        "unknownTagCount",
+        "movementsCreated",
+        "unknownTags"
+      ],
+      "type": "object"
+    },
+    "ScanSessionStatus": {
+      "enum": [
+        "received",
+        "processed",
+        "partial_error"
+      ],
+      "type": "string"
+    },
+    "SendRestockOrderRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "StartCycleCountRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "abcScope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ABCScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "StarterTemplateProfile": {
+      "enum": [
+        "general",
+        "hardware_store",
+        "grocery",
+        "pharmacy",
+        "spare_parts"
+      ],
+      "type": "string"
+    },
+    "StockBalance": {
+      "additionalProperties": false,
+      "properties": {
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "locationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "qtyOnHand": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "itemId",
+        "locationId",
+        "qtyOnHand",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "SubmitCycleCountRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/CycleCountLineInput"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "operationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "lines"
+      ],
+      "type": "object"
+    },
+    "Supplier": {
+      "additionalProperties": false,
+      "properties": {
+        "avgLeadTimeDays": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "email": {
+          "maxLength": 320,
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "notes": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "phone": {
+          "maxLength": 40,
+          "minLength": 1,
+          "type": "string"
+        },
+        "phoneCode": {
+          "maxLength": 16,
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/RecordStatus"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "version": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "name",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "version"
+      ],
+      "type": "object"
+    },
+    "SupplierListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Supplier"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "maximum": 1000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "total": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "SyncApplyStarterTemplatePayload": {
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "$ref": "#/$defs/StarterTemplateProfile"
+        }
+      },
+      "required": [
+        "profile"
+      ],
+      "type": "object"
+    },
+    "SyncAudience": {
+      "enum": [
+        "inventory",
+        "members"
+      ],
+      "type": "string"
+    },
+    "SyncChange": {
+      "additionalProperties": false,
+      "properties": {
+        "audience": {
+          "$ref": "#/$defs/SyncAudience"
+        },
+        "changeKind": {
+          "$ref": "#/$defs/SyncChangeKind"
+        },
+        "entityId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "entityType": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "occurredAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "payload": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "seq": {
+          "format": "int64",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "audience",
+        "entityType",
+        "entityId",
+        "changeKind",
+        "payload",
+        "occurredAt"
+      ],
+      "type": "object"
+    },
+    "SyncChangeKind": {
+      "enum": [
+        "upsert",
+        "delete"
+      ],
+      "type": "string"
+    },
+    "SyncChangesResult": {
+      "additionalProperties": false,
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/SyncChange"
+          },
+          "type": "array"
+        },
+        "cursor": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "nextCursor": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "requiresSnapshot": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cursor",
+        "nextCursor",
+        "hasMore",
+        "requiresSnapshot",
+        "changes"
+      ],
+      "type": "object"
+    },
+    "SyncConflictResolution": {
+      "enum": [
+        "retry",
+        "discard"
+      ],
+      "type": "string"
+    },
+    "SyncCreateIncidentPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "batchId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "incidentType": {
+          "$ref": "#/$defs/IncidentType"
+        },
+        "itemId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "photoMediaId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "restockOrderId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scanSessionId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unknownEpc": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "incidentType"
+      ],
+      "type": "object"
+    },
+    "SyncCreateItemPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "assetStatus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssetStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "barcode": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "baseUnit": {
+          "$ref": "#/$defs/BaseUnit"
+        },
+        "category": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CurrencyISO4217"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "customAttributes": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "defaultLocationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "holdingCostAnnual": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PositiveDecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemKind": {
+          "$ref": "#/$defs/ItemKind"
+        },
+        "lastSalePrice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastUnitCost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maintenanceNotes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minStock": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "nextMaintenanceDate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CivilDate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "orderingCost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "packSizeNote": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parLevel": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "photoMediaId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "preferredSupplierId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "qrToken": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "safetyStockDays": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sku": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecordStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "templateItemCode": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uoms": {
+          "items": {
+            "$ref": "#/$defs/ItemUOMWriteInput"
+          },
+          "maxItems": 32,
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "itemKind",
+        "category",
+        "baseUnit"
+      ],
+      "type": "object"
+    },
+    "SyncCreateLocationPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locationRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocationRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locationType": {
+          "$ref": "#/$defs/LocationType"
+        },
+        "mapX": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalCoord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mapY": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalCoord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "qrToken": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rfidEpc": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecordStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "code",
+        "locationType"
+      ],
+      "type": "object"
+    },
+    "SyncCreateSupplierPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "avgLeadTimeDays": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "email": {
+          "anyOf": [
+            {
+              "maxLength": 320,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phone": {
+          "anyOf": [
+            {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phoneCode": {
+          "anyOf": [
+            {
+              "maxLength": 16,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecordStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "SyncOperationEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "maxLength": 80,
+          "minLength": 1,
+          "type": "string"
+        },
+        "occurredAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RFC3339UTC"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "payload": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "required": [
+        "operationId",
+        "action",
+        "payload"
+      ],
+      "type": "object"
+    },
+    "SyncOperationReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "format": "int64",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "details": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "errorCode": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "type": "string"
+        },
+        "operationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "status": {
+          "$ref": "#/$defs/SyncReceiptStatus"
+        }
+      },
+      "required": [
+        "operationId",
+        "status"
+      ],
+      "type": "object"
+    },
+    "SyncOperationsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "deviceId": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "operations": {
+          "items": {
+            "$ref": "#/$defs/SyncOperationEnvelope"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "deviceId",
+        "operations"
+      ],
+      "type": "object"
+    },
+    "SyncOperationsResult": {
+      "additionalProperties": false,
+      "properties": {
+        "results": {
+          "items": {
+            "$ref": "#/$defs/SyncOperationReceipt"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "results"
+      ],
+      "type": "object"
+    },
+    "SyncQuarantineBatchPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "batchId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "expectedVersion": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "quarantineReason": {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "batchId",
+        "expectedVersion",
+        "quarantineReason"
+      ],
+      "type": "object"
+    },
+    "SyncReceiptStatus": {
+      "enum": [
+        "applied",
+        "conflict",
+        "rejected"
+      ],
+      "type": "string"
+    },
+    "SyncReceiveRestockOrderPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/ReceiveRestockLineInput"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "orderId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "orderId",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "SyncRecordMovementPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "batchCode": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "batchId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "captureMethod": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CaptureMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CurrencyISO4217"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CivilDate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "locationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "movementKind": {
+          "$ref": "#/$defs/RecordMovementKind"
+        },
+        "newAssetStatus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssetStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "occurredAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RFC3339UTC"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "qtyDelta": {
+          "maximum": 2147483647,
+          "minimum": -2147483647,
+          "type": "integer"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rfidTagId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "targetLocationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unitCost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unitSalePrice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "itemId",
+        "locationId",
+        "movementKind",
+        "qtyDelta"
+      ],
+      "type": "object"
+    },
+    "SyncRegisterRfidTagPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "batchId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "epc": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemUomId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RFIDTagStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tagType": {
+          "$ref": "#/$defs/RFIDTagType"
+        },
+        "targetType": {
+          "$ref": "#/$defs/RFIDTargetType"
+        },
+        "tid": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "epc",
+        "tagType",
+        "targetType"
+      ],
+      "type": "object"
+    },
+    "SyncReleaseBatchPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "batchId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "expectedVersion": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "batchId",
+        "expectedVersion"
+      ],
+      "type": "object"
+    },
+    "SyncResolveIncidentPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "incidentId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "resolved",
+            "dismissed"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "incidentId",
+        "status"
+      ],
+      "type": "object"
+    },
+    "SyncSendRestockOrderPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "orderId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "orderId"
+      ],
+      "type": "object"
+    },
+    "SyncSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "batches": {
+          "items": {
+            "$ref": "#/$defs/Batch"
+          },
+          "type": "array"
+        },
+        "cursor": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cycleCounts": {
+          "items": {
+            "$ref": "#/$defs/CycleCount"
+          },
+          "type": "array"
+        },
+        "generatedAt": {
+          "$ref": "#/$defs/RFC3339UTC"
+        },
+        "incidents": {
+          "items": {
+            "$ref": "#/$defs/Incident"
+          },
+          "type": "array"
+        },
+        "itemUoms": {
+          "items": {
+            "$ref": "#/$defs/ItemUOM"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Item"
+          },
+          "type": "array"
+        },
+        "locations": {
+          "items": {
+            "$ref": "#/$defs/Location"
+          },
+          "type": "array"
+        },
+        "movements": {
+          "items": {
+            "$ref": "#/$defs/Movement"
+          },
+          "type": "array"
+        },
+        "restockOrderItems": {
+          "items": {
+            "$ref": "#/$defs/RestockOrderItem"
+          },
+          "type": "array"
+        },
+        "restockOrders": {
+          "items": {
+            "$ref": "#/$defs/RestockOrder"
+          },
+          "type": "array"
+        },
+        "rfidTags": {
+          "items": {
+            "$ref": "#/$defs/RFIDTag"
+          },
+          "type": "array"
+        },
+        "stockBalances": {
+          "items": {
+            "$ref": "#/$defs/StockBalance"
+          },
+          "type": "array"
+        },
+        "suppliers": {
+          "items": {
+            "$ref": "#/$defs/Supplier"
+          },
+          "type": "array"
+        },
+        "workspace": {
+          "$ref": "#/$defs/WorkspaceContext"
+        }
+      },
+      "required": [
+        "cursor",
+        "generatedAt",
+        "workspace",
+        "locations",
+        "suppliers",
+        "items",
+        "itemUoms",
+        "stockBalances",
+        "batches",
+        "rfidTags",
+        "movements",
+        "restockOrders",
+        "restockOrderItems",
+        "cycleCounts",
+        "incidents"
+      ],
+      "type": "object"
+    },
+    "SyncSubmitCycleCountPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "abcScope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ABCScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cycleCountId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/CycleCountLineInput"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "locationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cycleCountId",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "SyncUpdateItemPayload": {
+      "additionalProperties": false,
+      "minProperties": 3,
+      "properties": {
+        "assetStatus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssetStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "barcode": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "baseUnit": {
+          "$ref": "#/$defs/BaseUnit"
+        },
+        "category": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CurrencyISO4217"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "customAttributes": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "defaultLocationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedVersion": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "holdingCostAnnual": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PositiveDecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "itemKind": {
+          "$ref": "#/$defs/ItemKind"
+        },
+        "lastSalePrice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastUnitCost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maintenanceNotes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minStock": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "nextMaintenanceDate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CivilDate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "orderingCost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "packSizeNote": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parLevel": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "photoMediaId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "preferredSupplierId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "qrToken": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "safetyStockDays": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sku": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/RecordStatus"
+        },
+        "templateItemCode": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uoms": {
+          "items": {
+            "$ref": "#/$defs/ItemUOMWriteInput"
+          },
+          "maxItems": 32,
+          "type": "array"
+        }
+      },
+      "required": [
+        "itemId",
+        "expectedVersion"
+      ],
+      "type": "object"
+    },
+    "SyncUpdateLocationPayload": {
+      "additionalProperties": false,
+      "minProperties": 3,
+      "properties": {
+        "code": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "expectedVersion": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "locationId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "locationRole": {
+          "$ref": "#/$defs/LocationRole"
+        },
+        "locationType": {
+          "$ref": "#/$defs/LocationType"
+        },
+        "mapX": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalCoord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mapY": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalCoord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "qrToken": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "rfidEpc": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/RecordStatus"
+        }
+      },
+      "required": [
+        "locationId",
+        "expectedVersion"
+      ],
+      "type": "object"
+    },
+    "SyncUpdateRfidTagPayload": {
+      "additionalProperties": false,
+      "minProperties": 3,
+      "properties": {
+        "batchId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "epc": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "expectedVersion": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "itemId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemUomId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/RFIDTagStatus"
+        },
+        "tagId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "tagType": {
+          "$ref": "#/$defs/RFIDTagType"
+        },
+        "targetType": {
+          "$ref": "#/$defs/RFIDTargetType"
+        },
+        "tid": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "tagId",
+        "expectedVersion"
+      ],
+      "type": "object"
+    },
+    "SyncUpdateSupplierPayload": {
+      "additionalProperties": false,
+      "minProperties": 3,
+      "properties": {
+        "avgLeadTimeDays": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "email": {
+          "anyOf": [
+            {
+              "maxLength": 320,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedVersion": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phone": {
+          "anyOf": [
+            {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phoneCode": {
+          "anyOf": [
+            {
+              "maxLength": 16,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/RecordStatus"
+        },
+        "supplierId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "supplierId",
+        "expectedVersion"
+      ],
+      "type": "object"
+    },
+    "SyncUpsertItemUomPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "barcode": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "factorToBase": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "uomCode": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "uomLabel": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "usageRole": {
+          "$ref": "#/$defs/UOMUsageRole"
+        }
+      },
+      "required": [
+        "itemId",
+        "uomCode",
+        "uomLabel",
+        "factorToBase",
+        "usageRole"
+      ],
+      "type": "object"
+    },
+    "SyncUpsertRestockOrderPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "blindReceiving": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/RestockOrderItemInput"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "orderId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": [
+                "draft",
+                "cancelled"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "supplierId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "orderId"
+      ],
+      "type": "object"
+    },
+    "UOMUsageRole": {
+      "enum": [
+        "purchase",
+        "storage",
+        "dispatch"
+      ],
+      "type": "string"
+    },
+    "UUIDv7": {
+      "description": "RFC 9562 UUIDv7 lowercase canonical string.",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "UnknownTagIncident": {
+      "additionalProperties": false,
+      "properties": {
+        "epc": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "incidentId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "epc",
+        "incidentId"
+      ],
+      "type": "object"
+    },
+    "UpdateItemRequest": {
+      "additionalProperties": false,
+      "minProperties": 2,
+      "properties": {
+        "assetStatus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssetStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "barcode": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "baseUnit": {
+          "$ref": "#/$defs/BaseUnit"
+        },
+        "category": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CurrencyISO4217"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "customAttributes": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "defaultLocationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedVersion": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "holdingCostAnnual": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PositiveDecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemKind": {
+          "$ref": "#/$defs/ItemKind"
+        },
+        "lastSalePrice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastUnitCost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maintenanceNotes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minStock": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "nextMaintenanceDate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CivilDate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "orderingCost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "packSizeNote": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parLevel": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "photoMediaId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "preferredSupplierId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "qrToken": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "safetyStockDays": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sku": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/RecordStatus"
+        },
+        "templateItemCode": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uoms": {
+          "items": {
+            "$ref": "#/$defs/ItemUOMWriteInput"
+          },
+          "maxItems": 32,
+          "type": "array"
+        }
+      },
+      "required": [
+        "expectedVersion"
+      ],
+      "type": "object"
+    },
+    "UpdateLocationRequest": {
+      "additionalProperties": false,
+      "minProperties": 2,
+      "properties": {
+        "code": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "expectedVersion": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "locationRole": {
+          "$ref": "#/$defs/LocationRole"
+        },
+        "locationType": {
+          "$ref": "#/$defs/LocationType"
+        },
+        "mapX": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalCoord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mapY": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalCoord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "qrToken": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "rfidEpc": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/RecordStatus"
+        }
+      },
+      "required": [
+        "expectedVersion"
+      ],
+      "type": "object"
+    },
+    "UpdateMemberPermissionsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "analyticsRead": {
+          "$ref": "#/$defs/PermissionLevel"
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inventoryManage": {
+          "$ref": "#/$defs/PermissionLevel"
+        },
+        "inventoryRead": {
+          "$ref": "#/$defs/PermissionLevel"
+        },
+        "inventoryUse": {
+          "$ref": "#/$defs/PermissionLevel"
+        }
+      },
+      "required": [
+        "inventoryRead",
+        "inventoryUse",
+        "inventoryManage",
+        "analyticsRead"
+      ],
+      "type": "object"
+    },
+    "UpdateRFIDTagRequest": {
+      "additionalProperties": false,
+      "minProperties": 2,
+      "properties": {
+        "batchId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "epc": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "expectedVersion": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "itemId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemUomId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locationId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/RFIDTagStatus"
+        },
+        "tagType": {
+          "$ref": "#/$defs/RFIDTagType"
+        },
+        "targetType": {
+          "$ref": "#/$defs/RFIDTargetType"
+        },
+        "tid": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "expectedVersion"
+      ],
+      "type": "object"
+    },
+    "UpdateRestockOrderRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "blindReceiving": {
+          "type": "boolean"
+        },
+        "expectedVersion": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/RestockOrderItemInput"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "draft",
+            "cancelled"
+          ],
+          "type": "string"
+        },
+        "supplierId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUIDv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "expectedVersion"
+      ],
+      "type": "object"
+    },
+    "UpdateSupplierRequest": {
+      "additionalProperties": false,
+      "minProperties": 2,
+      "properties": {
+        "avgLeadTimeDays": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "email": {
+          "anyOf": [
+            {
+              "maxLength": 320,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedVersion": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phone": {
+          "anyOf": [
+            {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phoneCode": {
+          "anyOf": [
+            {
+              "maxLength": 16,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/RecordStatus"
+        }
+      },
+      "required": [
+        "expectedVersion"
+      ],
+      "type": "object"
+    },
+    "UserProfile": {
+      "additionalProperties": false,
+      "properties": {
+        "email": {
+          "maxLength": 320,
+          "minLength": 1,
+          "type": "string"
+        },
+        "fullName": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "disabled"
+          ],
+          "type": "string"
+        },
+        "userId": {
+          "$ref": "#/$defs/UUIDv7"
+        },
+        "workspaces": {
+          "items": {
+            "$ref": "#/$defs/WorkspaceSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "userId",
+        "email",
+        "fullName",
+        "status",
+        "workspaces"
+      ],
+      "type": "object"
+    },
+    "WeeklyKPIs": {
+      "additionalProperties": false,
+      "properties": {
+        "categoryAStockoutPct": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "costCoveragePct": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "currency": {
+          "$ref": "#/$defs/CurrencyISO4217"
+        },
+        "daysOfInventoryOnHand": {
+          "anyOf": [
+            {
+              "maxLength": 32,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deadStockCount": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deadStockValue": {
+          "$ref": "#/$defs/DecimalAggregateMoney"
+        },
+        "gmroi": {
+          "anyOf": [
+            {
+              "maxLength": 32,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "currency",
+        "daysOfInventoryOnHand",
+        "categoryAStockoutPct",
+        "deadStockCount",
+        "deadStockValue",
+        "gmroi",
+        "costCoveragePct"
+      ],
+      "type": "object"
+    },
+    "WorkspaceContext": {
+      "additionalProperties": false,
+      "properties": {
+        "defaultCurrency": {
+          "$ref": "#/$defs/CurrencyISO4217"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "permissions": {
+          "$ref": "#/$defs/Permissions"
+        },
+        "role": {
+          "$ref": "#/$defs/WorkspaceRole"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "archived"
+          ],
+          "type": "string"
+        },
+        "timeZone": {
+          "maxLength": 100,
+          "minLength": 1,
+          "type": "string"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "name",
+        "timeZone",
+        "defaultCurrency",
+        "status",
+        "role",
+        "permissions"
+      ],
+      "type": "object"
+    },
+    "WorkspaceRole": {
+      "enum": [
+        "owner",
+        "member",
+        "integration"
+      ],
+      "type": "string"
+    },
+    "WorkspaceSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "analyticsRead": {
+          "$ref": "#/$defs/PermissionLevel"
+        },
+        "defaultCurrency": {
+          "$ref": "#/$defs/CurrencyISO4217"
+        },
+        "inventoryManage": {
+          "$ref": "#/$defs/PermissionLevel"
+        },
+        "inventoryRead": {
+          "$ref": "#/$defs/PermissionLevel"
+        },
+        "inventoryUse": {
+          "$ref": "#/$defs/PermissionLevel"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "owner",
+            "member"
+          ],
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "archived"
+          ],
+          "type": "string"
+        },
+        "timeZone": {
+          "maxLength": 100,
+          "minLength": 1,
+          "type": "string"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/UUIDv7"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "name",
+        "timeZone",
+        "defaultCurrency",
+        "status",
+        "role",
+        "inventoryRead",
+        "inventoryUse",
+        "inventoryManage",
+        "analyticsRead"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://magatzem.local/contracts/api-v1/schemas.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "contractVersion": "1.0.0",
+  "title": "Magatzem API v1 Public DTO & Sync Payload Schemas"
+}

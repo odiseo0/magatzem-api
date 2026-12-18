@@ -44,7 +44,12 @@ func Auth(authenticator TokenAuthenticator, logger *slog.Logger) func(http.Handl
 				WriteError(w, r, http.StatusInternalServerError, CodeInternalError, "Authentication service is unavailable.", nil)
 				return
 			}
-			rawToken, ok := parseBearerHeader(r.Header.Get("Authorization"))
+			authHeader, present, duplicate := SingleHeader(r, "Authorization")
+			if duplicate || !present {
+				writeUnauthorized(w, r, "Missing or invalid bearer token.")
+				return
+			}
+			rawToken, ok := parseBearerHeader(authHeader)
 			if !ok {
 				writeUnauthorized(w, r, "Missing or invalid bearer token.")
 				return

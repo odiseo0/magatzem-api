@@ -213,6 +213,7 @@ func TestAuthentikJITProvisioningStockAccessTokenAndMeEndpoint(t *testing.T) {
 		Provider:  "authentik",
 		IssuerURL: fix.issuer,
 		Audience:  fix.audience,
+		ClientID:  "magatzem-pkce-client",
 	}
 	svc := application.NewService(pool, repository.NewPostgresRepository(), verifier, pubCfg)
 	svc.WithClock(func() time.Time { return now })
@@ -281,7 +282,7 @@ func TestAuthentikJITProvisioningStockAccessTokenAndMeEndpoint(t *testing.T) {
 	if err := json.NewDecoder(cfgRec.Body).Decode(&gotCfg); err != nil {
 		t.Fatalf("decode /v1/auth/config: %v", err)
 	}
-	if gotCfg.Provider != "authentik" || gotCfg.IssuerURL != fix.issuer || gotCfg.Audience != fix.audience {
+	if gotCfg.Provider != "authentik" || gotCfg.IssuerURL != fix.issuer || gotCfg.Audience != fix.audience || gotCfg.ClientID != "magatzem-pkce-client" {
 		t.Fatalf("unexpected /v1/auth/config payload: %+v", gotCfg)
 	}
 

@@ -63,6 +63,9 @@ func setNoStoreHeaders(w http.ResponseWriter) {
 
 func (h *Handler) getCurrentWorkspace(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
+	if _, ok := httputil.ParseStrictQuery(w, r); !ok {
+		return
+	}
 	wsCtx, ok := httputil.WorkspaceContextFromContext(r.Context())
 	if !ok {
 		if h.logger != nil {
@@ -80,6 +83,9 @@ func (h *Handler) listMembers(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
 	principal, wsID, ok := h.extractCaller(w, r)
 	if !ok {
+		return
+	}
+	if _, ok := httputil.ParseStrictQuery(w, r); !ok {
 		return
 	}
 	members, err := h.service.ListMembers(r.Context(), principal, wsID)
@@ -135,6 +141,9 @@ func (h *Handler) listIntegrationTokens(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	if _, ok := httputil.ParseStrictQuery(w, r); !ok {
+		return
+	}
 	tokens, err := h.service.ListIntegrationTokens(r.Context(), principal, wsID)
 	if err != nil {
 		h.writeMappedError(w, r, err)
@@ -172,6 +181,7 @@ func (h *Handler) createIntegrationToken(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handler) revokeIntegrationToken(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
 	principal, wsID, ok := h.extractCaller(w, r)
 	if !ok {
 		return

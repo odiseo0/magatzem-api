@@ -10,6 +10,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
+	analyticsapp "github.com/odiseo0/magatzem-api/internal/analytics/application"
+	analyticshttp "github.com/odiseo0/magatzem-api/internal/analytics/http"
+	analyticsrepo "github.com/odiseo0/magatzem-api/internal/analytics/repository"
 	"github.com/odiseo0/magatzem-api/internal/audit/repository"
 	"github.com/odiseo0/magatzem-api/internal/auth/application"
 	authdomain "github.com/odiseo0/magatzem-api/internal/auth/domain"
@@ -17,11 +21,20 @@ import (
 	authoidc "github.com/odiseo0/magatzem-api/internal/auth/oidc"
 	authrepo "github.com/odiseo0/magatzem-api/internal/auth/repository"
 	invapp "github.com/odiseo0/magatzem-api/internal/inventory/application"
+	invdomain "github.com/odiseo0/magatzem-api/internal/inventory/domain"
 	invhttp "github.com/odiseo0/magatzem-api/internal/inventory/http"
 	invrepo "github.com/odiseo0/magatzem-api/internal/inventory/repository"
+	mediaapp "github.com/odiseo0/magatzem-api/internal/media/application"
+	mediadomain "github.com/odiseo0/magatzem-api/internal/media/domain"
+	mediahttp "github.com/odiseo0/magatzem-api/internal/media/http"
+	mediarepo "github.com/odiseo0/magatzem-api/internal/media/repository"
 	"github.com/odiseo0/magatzem-api/internal/platform/config"
 	"github.com/odiseo0/magatzem-api/internal/platform/db"
 	"github.com/odiseo0/magatzem-api/internal/platform/httputil"
+	"github.com/odiseo0/magatzem-api/internal/platform/storage"
+	rfidapp "github.com/odiseo0/magatzem-api/internal/rfid/application"
+	rfidhttp "github.com/odiseo0/magatzem-api/internal/rfid/http"
+	rfidrepo "github.com/odiseo0/magatzem-api/internal/rfid/repository"
 	syncapp "github.com/odiseo0/magatzem-api/internal/sync/application"
 	synchttp "github.com/odiseo0/magatzem-api/internal/sync/http"
 	syncrepo "github.com/odiseo0/magatzem-api/internal/sync/repository"
@@ -73,23 +86,61 @@ func main() {
 		Provider:  "authentik",
 		IssuerURL: cfg.AuthentikIssuerURL,
 		Audience:  cfg.AuthentikAudience,
+		ClientID:  cfg.AuthentikClientID,
 	})
 	auditRepo := repository.NewPostgresRepository()
 	wsSvc := wsapp.NewService(pool, wsrepo.NewPostgresRepository(), auditRepo)
+
+	var objectStore storage.ObjectStore
+	if cfg.Garage.Enabled {
+		garageClient, err := storage.NewGarageClient(storage.GarageConfig{
+			Endpoint:        cfg.Garage.Endpoint,
+			Region:          cfg.Garage.Region,
+			AccessKeyID:     cfg.Garage.AccessKeyID,
+			SecretAccessKey: cfg.Garage.SecretAccessKey,
+			UsePathStyle:    cfg.Garage.UsePathStyle,
+		})
+		if err != nil {
+			logger.Error("configure garage s3 client", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+		objectStore = garageClient
+	}
+	mediaSvc := mediaapp.NewService(pool, mediarepo.NewPostgresRepository(), auditRepo, wsSvc, objectStore, mediaapp.Config{
+		Bucket:      cfg.Garage.Bucket,
+		UploadTTL:   cfg.Garage.PresignUploadTTL,
+		DownloadTTL: cfg.Garage.PresignDownloadTTL,
+	})
+	mediaValidator := mediaReadyAdapter{svc: mediaSvc}
+
 	inventoryRepo := invrepo.NewPostgresRepository()
 	locSvc := invapp.NewLocationService(pool, inventoryRepo, auditRepo, wsSvc)
 	supSvc := invapp.NewSupplierService(pool, inventoryRepo, auditRepo, wsSvc)
 	itemSvc := invapp.NewItemService(pool, inventoryRepo, auditRepo, wsSvc)
+	itemSvc.WithMediaValidator(mediaValidator)
 	movSvc := invapp.NewMovementService(pool, inventoryRepo, auditRepo, wsSvc)
+	alertTplSvc := invapp.NewAlertTemplateService(pool, inventoryRepo, auditRepo, wsSvc)
+	incSvc := invapp.NewIncidentService(pool, inventoryRepo, auditRepo, wsSvc)
+	incSvc.WithMediaValidator(mediaValidator)
+	ccSvc := invapp.NewCycleCountService(pool, inventoryRepo, movSvc, auditRepo, wsSvc)
+	restockSvc := invapp.NewRestockService(pool, inventoryRepo, movSvc, incSvc, auditRepo, wsSvc)
+	rfidRepo := rfidrepo.NewPostgresRepository()
+	rfidSvc := rfidapp.NewService(pool, rfidRepo, auditRepo, wsSvc)
+	rfidScanSvc := rfidapp.NewScanService(pool, rfidRepo, movSvc, incSvc, auditRepo, wsSvc)
+	analyticsSvc := analyticsapp.NewService(pool, analyticsrepo.NewPostgresRepository(), wsSvc)
 	syncRepo := syncrepo.NewPostgresRepository()
 	syncReadSvc := syncapp.NewReadService(pool, syncRepo, wsSvc)
 	syncOpsSvc := syncapp.NewOperationsService(pool, syncRepo, wsSvc, locSvc, supSvc, itemSvc, movSvc)
+	syncOpsSvc.WithPhase2Mutators(alertTplSvc, ccSvc, incSvc, restockSvc, rfidSvc)
+	syncConflictSvc := syncapp.NewConflictService(pool, syncRepo, auditRepo, wsSvc)
 	authMw := httputil.Auth(authSvc, logger)
 
 	// Go 1.22+ method-prefixed routing via standard library ServeMux.
 	// Source: https://pkg.go.dev/net/http#ServeMux
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Pragma", "no-cache")
 		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if err := pool.Ping(pingCtx); err != nil {
@@ -100,11 +151,24 @@ func main() {
 	})
 	authhttp.NewHandler(authSvc, authMw, logger).RegisterRoutes(mux)
 	wshttp.NewHandler(wsSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	mediahttp.NewHandler(mediaSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
 	invhttp.NewLocationHandler(locSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
 	invhttp.NewSupplierHandler(supSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
 	invhttp.NewItemHandler(itemSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
 	invhttp.NewMovementHandler(movSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
-	synchttp.NewHandler(syncReadSvc, syncOpsSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	invhttp.NewAlertTemplateHandler(alertTplSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	invhttp.NewIncidentHandler(incSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	invhttp.NewCycleCountHandler(ccSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	invhttp.NewRestockHandler(restockSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	rfidhttp.NewHandler(rfidSvc, rfidScanSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	analyticshttp.NewHandler(analyticsSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	sigCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
+	synchttp.NewHandler(syncReadSvc, syncOpsSvc, authMw, wsSvc, logger).
+		WithConflictService(syncConflictSvc).
+		WithShutdownSignal(sigCtx.Done()).
+		RegisterRoutes(mux)
 
 	handler := httputil.Chain(
 		mux,
@@ -121,9 +185,6 @@ func main() {
 		WriteTimeout:      cfg.HTTPWriteTimeout,
 		IdleTimeout:       cfg.HTTPIdleTimeout,
 	}
-
-	sigCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopSignals()
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -153,4 +214,16 @@ func main() {
 	}
 
 	logger.Info("http server stopped")
+}
+
+type mediaReadyAdapter struct {
+	svc *mediaapp.Service
+}
+
+func (a mediaReadyAdapter) EnsureReadyMediaTx(ctx context.Context, tx db.DBTX, workspaceID, mediaID uuid.UUID) error {
+	err := a.svc.EnsureReadyMediaTx(ctx, tx, workspaceID, mediaID)
+	if errors.Is(err, mediadomain.ErrMediaNotConfirmed) {
+		return invdomain.ErrMediaNotConfirmed
+	}
+	return err
 }
