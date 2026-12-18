@@ -214,7 +214,7 @@ El protocolo entre `magatzem` (SQLite) y `magatzem-api` (PostgreSQL) sigue un di
 ## 7. Seguridad, Multi-tenant y Modelo RBAC
 
 * **Aislamiento multi-tenant estricto:** toda consulta, lectura de snapshot/deltas, URL de Garage y movimiento de inventario está encapsulada por `workspace_id`, reforzada en PostgreSQL mediante claves foráneas compuestas `(workspace_id, id)` para impedir referencias cruzadas a nivel de base de datos.
-* **Autenticación de usuarios:** JWT de corta duración + *refresh tokens* rotatorios revocables.
+* **Autenticación de usuarios (Authentik OIDC Resource Server):** el cliente (`magatzem`) ejecuta OAuth2 Authorization Code + PKCE contra **Authentik**; `magatzem-api` verifica los JWT firmados por Authentik mediante OIDC Discovery y cacheo de claves **JWKS** (validando `iss`, `aud`, `exp`/`nbf` y firma asimétrica), realiza aprovisionamiento Just-In-Time (JIT) en `magatzem.users` vinculando `(auth_issuer, external_subject)` y jamás gestiona contraseñas ni `refresh_tokens` locales.
 * **Permisos granulares e independientes en `workspace_members`:**
   * `owner`: acceso total sobre el workspace.
   * `member`: inicia sin privilegios salvo los concedidos explícitamente por el `owner`:

@@ -30,23 +30,21 @@ El servidor (`magatzem-api`) utiliza **PostgreSQL 16+** bajo el esquema dedicado
 ### 2.1 Identidad, Workspaces e Integraciones
 
 1. **`users`**
-   * Columnas: `id` (`uuid` PK UUIDv7), `email` (`text` NOT NULL, `CHECK (btrim(email) <> '')`), `password_hash` (`text` NOT NULL), `full_name` (`text` NOT NULL, `CHECK (btrim(full_name) <> '')`), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK (status IN ('active', 'disabled'))`), `created_at` (`timestamptz` NOT NULL), `updated_at` (`timestamptz` NOT NULL), `version` (`integer` NOT NULL DEFAULT `1`).
-   * Índices: `uq_mag_users_email` sobre `(lower(btrim(email)))`.
+   * Propósito: identidad local aprovisionada Just-In-Time (JIT) desde **Authentik (OIDC)** sin almacenar contraseñas locales requeridas.
+   * Columnas: `id` (`uuid` PK UUIDv7), `auth_issuer` (`text` opcional), `external_subject` (`text` opcional), `email` (`text` NOT NULL, `CHECK (btrim(email) <> '')`), `password_hash` (`text` opcional, `CHECK (password_hash IS NULL OR btrim(password_hash) <> '')`), `full_name` (`text` NOT NULL, `CHECK (btrim(full_name) <> '')`), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK (status IN ('active', 'disabled'))`), `created_at` (`timestamptz` NOT NULL), `updated_at` (`timestamptz` NOT NULL), `version` (`integer` NOT NULL DEFAULT `1`).
+   * Regla `ck_mag_users_oidc_pair`: `(auth_issuer IS NULL AND external_subject IS NULL)` o ambos informados (`IS NOT NULL` y sin espacios vacíos, reforzado en `0006_users_oidc_pair_strict.sql`).
+   * Índices: `uq_mag_users_email` sobre `(lower(btrim(email)))`, `uq_mag_users_oidc_sub` único parcial sobre `(auth_issuer, external_subject) WHERE auth_issuer IS NOT NULL AND external_subject IS NOT NULL`.
+   * *(Nota: la tabla `refresh_tokens` creada inicialmente en `0001` se elimina en la migración aditiva `0005_authentik_oidc_identity.sql`, delegando la gestión de sesiones y refresh tokens a Authentik).*
 
-2. **`refresh_tokens`**
-   * Propósito: *refresh tokens* rotatorios y revocables para sesiones de usuario (`POST /v1/auth/refresh`).
-   * Columnas: `id` (`uuid` PK UUIDv7), `user_id` (`uuid` NOT NULL, FK a `users`, `RESTRICT`), `token_hash` (`text` NOT NULL, SHA-256 hex `^[0-9a-f]{64}$`), `rotated_from_id` (`uuid` opcional, auto-FK a `refresh_tokens`, `RESTRICT`, `CHECK (rotated_from_id IS NULL OR rotated_from_id <> id)`), `expires_at` (`timestamptz` finito NOT NULL, `CHECK (expires_at > created_at)`), `revoked_at` (`timestamptz` finito opcional), `created_at` (`timestamptz` finito NOT NULL).
-   * Índices: `uq_mag_refresh_token_hash` único sobre `(token_hash)`, `ix_mag_refresh_user` sobre `(user_id, created_at DESC)`.
-
-3. **`workspaces`**
+2. **`workspaces`**
    * Columnas: `id` (`uuid` PK UUIDv7), `name` (`text` NOT NULL, `CHECK (btrim(name) <> '')`), `time_zone` (`text` NOT NULL DEFAULT `'UTC'`), `default_currency` (`text` NOT NULL DEFAULT `'USD'`, `CHECK (default_currency ~ '^[A-Z]{3}$')`), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK (status IN ('active', 'archived'))`), `created_at`, `updated_at`, `version`.
 
-4. **`workspace_members`**
+3. **`workspace_members`**
    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`, `RESTRICT`), `user_id` (`uuid` NOT NULL, FK a `users`, `RESTRICT`), `role` (`text` NOT NULL, `CHECK (role IN ('owner', 'member'))`), `inventory_read` (`text` NOT NULL DEFAULT `'none'`, `CHECK (inventory_read IN ('none', 'granted'))`), `inventory_use` (`text` NOT NULL DEFAULT `'none'`, `CHECK (inventory_use IN ('none', 'granted'))`), `inventory_manage` (`text` NOT NULL DEFAULT `'none'`, `CHECK (inventory_manage IN ('none', 'granted'))`), `analytics_read` (`text` NOT NULL DEFAULT `'none'`, `CHECK (analytics_read IN ('none', 'granted'))`), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK (status IN ('active', 'revoked'))`), `created_at`, `updated_at`, `version`.
    * Regla `ck_mag_members_owner_all`: si `role = 'owner'`, los cuatro permisos deben ser `'granted'`.
    * Claves/índices: `UNIQUE (workspace_id, id)`, `UNIQUE (workspace_id, user_id)`.
 
-5. **`integration_tokens`**
+4. **`integration_tokens`**
    * Propósito: credenciales dedicadas para aplicaciones móviles compañeras, lectores o portales RFID externos.
    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`, `RESTRICT`), `name` (`text` NOT NULL, `CHECK (btrim(name) <> '')`), `token_prefix` (`text` NOT NULL), `token_hash` (`text` NOT NULL, SHA-256 hex), `scopes` (`text[]` NOT NULL, `CHECK (cardinality(scopes) >= 1 AND scopes <@ ARRAY['rfid:ingest','inventory:read','inventory:use','inventory:manage']::text[])`), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK (status IN ('active', 'revoked'))`), `expires_at` (`timestamptz` opcional), `last_used_at` (`timestamptz` opcional), `created_by_user_id` (`uuid` NOT NULL, FK a `users`), `created_at`, `updated_at`.
    * Claves/índices: `UNIQUE (workspace_id, id)`, `UNIQUE (token_hash)`.
@@ -55,7 +53,7 @@ El servidor (`magatzem-api`) utiliza **PostgreSQL 16+** bajo el esquema dedicado
 
 ### 2.2 Almacenamiento de Medios (Garage S3)
 
-6. **`media_assets`**
+5. **`media_assets`**
    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`, `RESTRICT`), `bucket` (`text` NOT NULL), `object_key` (`text` NOT NULL), `purpose` (`text` NOT NULL, `CHECK (purpose IN ('item_photo', 'incident_photo', 'document'))`), `mime_type` (`text` NOT NULL, `CHECK (btrim(mime_type) <> '')`), `byte_size` (`bigint` NOT NULL, `CHECK (byte_size > 0)`), `sha256` (`text` opcional, `CHECK (sha256 IS NULL OR sha256 ~ '^[0-9a-f]{64}$')`), `status` (`text` NOT NULL DEFAULT `'pending_upload'`, `CHECK (status IN ('pending_upload', 'ready', 'deleted'))`), `created_by_user_id` (`uuid` NOT NULL, FK a `users`), `confirmed_at` (`timestamptz` opcional), `created_at`, `updated_at`.
    * Claves/índices: `UNIQUE (workspace_id, id)`, `UNIQUE (bucket, object_key)`, índice `ix_mag_media_status` sobre `(workspace_id, status, created_at DESC)`.
 

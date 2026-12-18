@@ -117,12 +117,12 @@ Phase 1E (Sync + Exportador contracts/api-v1):
 - [x] Revisión y aprobación del usuario
 
 ### Phase 1C: Autenticación, Tokens de Integración y RBAC Multi-Tenant
-- [x] T07: Implementar vertical `auth` para login con rotación de refresh tokens
-- [x] T08: Implementar middleware `Auth` para JWT e `integration_tokens` SHA-256
+- [x] T07: Implementar vertical `auth` como Resource Server OIDC (Authentik + JWKS + JIT)
+- [x] T08: Implementar middleware `Auth` para JWT OIDC e `integration_tokens` SHA-256
 
 ### C03: Autenticación de usuarios e integraciones operativa
-- [x] Pruebas de login, refresh rotatorio, revocación y `401 UNAUTHORIZED` pasan en verde
-- [x] Los logs estructurados `slog` omiten secretos, contraseñas y tokens crudos
+- [x] Pruebas de verificación JWT OIDC (RS256/ES256, rotación JWKS, `iss`/`aud`), aprovisionamiento JIT y `401 UNAUTHORIZED` pasan en verde
+- [x] Los logs estructurados `slog` omiten secretos y tokens crudos
 - [x] Revisión y aprobación del usuario
 
 - [x] T09: Implementar casos de uso de `workspaces` con registro en `audit_events`

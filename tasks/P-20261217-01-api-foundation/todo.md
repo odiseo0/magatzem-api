@@ -191,26 +191,29 @@
 
 ---
 
-## T07: Implementar vertical `auth` para login con rotación de refresh tokens
+## T07: Implementar vertical `auth` como Resource Server OIDC (Authentik + JWKS + JIT)
 
 **Status:** Done
 
-**Description:** Implementar el componente hexagonal `internal/auth/{domain,repository,application,http}` con hash/verificación segura de contraseñas (Argon2id), emisión y verificación de JWT de corta duración, persistencia y rotación de `refresh_tokens` (hash SHA-256) y endpoints `POST /v1/auth/login` y `POST /v1/auth/refresh`. Habilita la autenticación humana de `magatzem-api`.
+**Description:** Implementar el componente hexagonal `internal/auth/{domain,oidc,repository,application,http}` validando JWT asimétricos de **Authentik** vía OIDC Discovery/JWKS (`RS256`/`ES256`/`EdDSA`), aprovisionamiento Just-In-Time (JIT) en `magatzem.users` con vínculo seguro de `(auth_issuer, external_subject)` (migración `0005`), y endpoints `GET /v1/auth/config` y `GET /v1/auth/me`. Habilita la autenticación humana federada de `magatzem-api`.
 
 **Acceptance criteria:**
-- [x] `POST /v1/auth/login` valida email (case-insensitive) y contraseña de usuarios `active`, devolviendo `accessToken` + `refreshToken` o `401 UNAUTHORIZED` ante credenciales inválidas o usuario `disabled`.
-- [x] `POST /v1/auth/refresh` rota el `refreshToken` en una sola transacción, revoca el anterior y rechaza reutilización de tokens ya rotados o expirados con `401 UNAUTHORIZED`.
+- [x] `internal/auth/oidc` valida firma asimétrica contra JWKS cacheado (con refresco controlado por `kid` rotado), `iss`, `aud`, `exp`/`nbf` y rechaza `alg=none`, `HS256` o claims inválidos con `401 UNAUTHORIZED`.
+- [x] `AuthenticateBearer` aprovisiona usuarios JIT en una única transacción concurrente-segura sin permitir secuestro por email no verificado y rechaza usuarios `disabled`.
 - [x] `internal/auth/domain` no importa `net/http` ni `pgx`.
 
 **Verification:**
 - [x] Focused tests: `go test -v ./internal/auth/...`
 - [x] Build or broader check: `go vet ./...`
-- [x] Manual check: ejecutar login seguido de refresh y reintento del refresh antiguo verificando `200`, `200` y `401 UNAUTHORIZED`.
+- [x] Manual check: `GET /v1/auth/config` y `GET /v1/auth/me` con servidor OIDC simulado verificando JIT y perfiles sin exponer secretos.
 
 **Dependencies:** T03, T04
 
 **Files likely touched:**
+- `migrations/0005_authentik_oidc_identity.sql`
 - `internal/auth/domain/auth.go`
+- `internal/auth/oidc/verifier.go`
+- `internal/auth/oidc/verifier_test.go`
 - `internal/auth/repository/postgres.go`
 - `internal/auth/application/service.go`
 - `internal/auth/http/handler.go`
@@ -220,21 +223,21 @@
 
 ---
 
-## T08: Implementar middleware `Auth` para JWT e `integration_tokens` SHA-256
+## T08: Implementar middleware `Auth` para JWT OIDC e `integration_tokens` SHA-256
 
 **Status:** Done
 
-**Description:** Añadir el tipo `Principal` (usuario humano o token de integración con `workspaceId` y `scopes`), el repositorio de resolución de `integration_tokens` por hash SHA-256 (validando `status = 'active'` y `expires_at`) y el middleware `Auth` en `internal/platform/httputil`, cableando `/v1/auth/login` y `/v1/auth/refresh` en `cmd/api/main.go`. Habilita la autenticación uniforme de todas las rutas protegidas `/v1/*`.
+**Description:** Añadir el tipo `Principal` (usuario humano OIDC o token de integración con `workspaceId` y `scopes`), el repositorio de resolución de `integration_tokens` por hash SHA-256 (validando `status = 'active'` y `expires_at`) y el middleware `Auth` en `internal/platform/httputil`, cableando `/v1/auth/config` y `/v1/auth/me` en `cmd/api/main.go`. Habilita la autenticación uniforme de todas las rutas protegidas `/v1/*`.
 
 **Acceptance criteria:**
-- [x] `Auth` acepta JWT válidos e `integration_tokens` activos (sin impersonar cuentas humanas), inyecta `Principal` en el contexto y actualiza `last_used_at` en integraciones.
+- [x] `Auth` acepta JWT OIDC válidos de Authentik e `integration_tokens` activos (sin impersonar cuentas humanas), inyecta `Principal` en el contexto y actualiza `last_used_at` con *throttling* en integraciones.
 - [x] Tokens ausentes, malformados, expirados o revocados reciben `401 UNAUTHORIZED` en el sobre uniforme de error.
 - [x] Los logs de `httputil` nunca exponen el valor crudo del JWT ni del `integration_token`.
 
 **Verification:**
 - [x] Focused tests: `go test -v ./internal/auth/... ./internal/platform/httputil/...`
 - [x] Build or broader check: `go vet ./...; go build ./cmd/api`
-- [x] Manual check: invocar una ruta protegida de prueba con JWT válido, con `integration_token` revocado y sin cabecera, confirmando `200`, `401` y `401`.
+- [x] Manual check: invocar rutas protegidas con JWT OIDC válido, con `integration_token` revocado y sin cabecera, confirmando `200`, `401` y `401`.
 
 **Dependencies:** T07
 
@@ -252,7 +255,7 @@
 ## C03: After T07-T08
 - [x] Focused and full tests pass (`go test ./...`)
 - [x] `cmd/api` builds cleanly and `go vet ./...` passes
-- [x] Login, refresh token rotation/revocation, and JWT/`integration_token` auth middleware work end-to-end
+- [x] Authentik OIDC JWT/JWKS verification, JIT provisioning, and `integration_token` auth middleware work end-to-end
 - [x] User review is complete
 
 ---

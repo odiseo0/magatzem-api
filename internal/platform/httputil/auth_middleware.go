@@ -52,7 +52,7 @@ func Auth(authenticator TokenAuthenticator, logger *slog.Logger) func(http.Handl
 
 			principal, err := authenticator.AuthenticateBearer(r.Context(), rawToken)
 			if err != nil {
-				if errors.Is(err, authdomain.ErrInvalidToken) || errors.Is(err, authdomain.ErrInvalidCredentials) {
+				if errors.Is(err, authdomain.ErrInvalidToken) {
 					writeUnauthorized(w, r, "Invalid or expired bearer token.")
 					return
 				}

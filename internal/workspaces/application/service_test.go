@@ -9,9 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	auditrepo "github.com/odiseo0/magatzem-api/internal/audit/repository"
-	authapp "github.com/odiseo0/magatzem-api/internal/auth/application"
 	authdomain "github.com/odiseo0/magatzem-api/internal/auth/domain"
-	authrepo "github.com/odiseo0/magatzem-api/internal/auth/repository"
 	"github.com/odiseo0/magatzem-api/internal/platform/config"
 	"github.com/odiseo0/magatzem-api/internal/platform/db"
 	"github.com/odiseo0/magatzem-api/internal/workspaces/application"
@@ -52,11 +50,9 @@ func mustV7(t *testing.T) uuid.UUID {
 
 func TestWorkspacesRBACPermissionsTokensAndAudit(t *testing.T) {
 	pool, ctx := openWorkspaceTestPool(t)
-	authSvc := authapp.NewService(pool, authrepo.NewPostgresRepository(), []byte("workspaces-service-test-jwt-secret-32"), 15*time.Minute, 24*time.Hour)
-	svc := application.NewService(pool, repository.NewPostgresRepository(), auditrepo.NewPostgresRepository(), authSvc)
+	svc := application.NewService(pool, repository.NewPostgresRepository(), auditrepo.NewPostgresRepository())
 	now := time.Date(2026, 12, 18, 2, 0, 0, 0, time.UTC)
 	svc.WithClock(func() time.Time { return now })
-	authSvc.WithClock(func() time.Time { return now })
 
 	ownerID := mustV7(t)
 	memberID := mustV7(t)
@@ -75,7 +71,6 @@ func TestWorkspacesRBACPermissionsTokensAndAudit(t *testing.T) {
 		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.integration_tokens WHERE workspace_id = ANY($1)`, wsList)
 		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.workspace_members WHERE workspace_id = ANY($1)`, wsList)
 		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.workspaces WHERE id = ANY($1)`, wsList)
-		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.refresh_tokens WHERE user_id = ANY($1)`, userList)
 		_, _ = pool.Exec(cleanCtx, `DELETE FROM magatzem.users WHERE id = ANY($1)`, userList)
 	})
 
@@ -105,15 +100,6 @@ func TestWorkspacesRBACPermissionsTokensAndAudit(t *testing.T) {
 			($8, $9, $10, 'owner', 'granted', 'granted', 'granted', 'granted')
 	`, mustV7(t), ws1, ownerID, mustV7(t), memberID, mustV7(t), disabledID, mustV7(t), ws2, outsiderID); err != nil {
 		t.Fatalf("seed members: %v", err)
-	}
-
-	// Seed an active refresh token for memberID to test session revocation when permissions are reduced.
-	rtID := mustV7(t)
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO magatzem.refresh_tokens (id, user_id, token_hash, expires_at, created_at)
-		VALUES ($1, $2, $3, $4, $5)
-	`, rtID, memberID, authdomain.SHA256Hex("mgz_rt_member_seed"), now.Add(24*time.Hour), now); err != nil {
-		t.Fatalf("seed refresh token: %v", err)
 	}
 
 	ownerP := authdomain.Principal{Kind: authdomain.PrincipalUser, UserID: ownerID}
@@ -149,15 +135,6 @@ func TestWorkspacesRBACPermissionsTokensAndAudit(t *testing.T) {
 		t.Fatalf("member should now have inventory_use: %v", err)
 	}
 
-	// Increasing permissions does NOT revoke the member's active refresh token.
-	var revokedAfterUpgrade *time.Time
-	if err := pool.QueryRow(ctx, `SELECT revoked_at FROM magatzem.refresh_tokens WHERE id = $1`, rtID).Scan(&revokedAfterUpgrade); err != nil {
-		t.Fatalf("query refresh_token after upgrade: %v", err)
-	}
-	if revokedAfterUpgrade != nil {
-		t.Fatalf("refresh token should stay active after permission grant, got revoked_at=%v", *revokedAfterUpgrade)
-	}
-
 	// Stale expectedVersion returns ErrVersionConflict.
 	if _, err := svc.UpdateMemberPermissions(ctx, ownerP, ws1, memberID, domain.Permissions{
 		InventoryRead:   domain.PermissionGranted,
@@ -168,7 +145,7 @@ func TestWorkspacesRBACPermissionsTokensAndAudit(t *testing.T) {
 		t.Fatalf("stale version: got %v, want ErrVersionConflict", err)
 	}
 
-	// Reducing permissions (inventory_use granted -> none) revokes member's active refresh tokens inside the same tx.
+	// Reducing permissions (inventory_use granted -> none) immediately denies live Authorize and records permissionsReduced=true.
 	ver2 := updated.Version
 	reducedMember, err := svc.UpdateMemberPermissions(ctx, ownerP, ws1, memberID, domain.Permissions{
 		InventoryRead:   domain.PermissionGranted,
@@ -179,21 +156,17 @@ func TestWorkspacesRBACPermissionsTokensAndAudit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reduce permissions: %v", err)
 	}
-	var revokedAfterDowngrade *time.Time
-	if err := pool.QueryRow(ctx, `SELECT revoked_at FROM magatzem.refresh_tokens WHERE id = $1`, rtID).Scan(&revokedAfterDowngrade); err != nil {
-		t.Fatalf("query refresh_token after downgrade: %v", err)
+	if _, err := svc.Authorize(ctx, memberP, ws1, domain.AccessRequirement{HumanPermission: domain.PermInventoryUse}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("member reduced permission should immediately deny Authorize: got %v, want ErrForbidden", err)
 	}
-	if revokedAfterDowngrade == nil {
-		t.Fatal("expected refresh token to be revoked when permissions are reduced")
-	}
-	var auditSessionsRevoked bool
+	var auditPermReduced bool
 	if err := pool.QueryRow(ctx, `
-		SELECT (metadata_json->>'sessionsRevoked')::boolean
+		SELECT (metadata_json->>'permissionsReduced')::boolean
 		FROM magatzem.audit_events
 		WHERE workspace_id = $1 AND entity_id = $2
 		ORDER BY id DESC LIMIT 1
-	`, ws1, reducedMember.ID).Scan(&auditSessionsRevoked); err != nil || !auditSessionsRevoked {
-		t.Fatalf("expected audit sessionsRevoked=true, got (%v, %v)", auditSessionsRevoked, err)
+	`, ws1, reducedMember.ID).Scan(&auditPermReduced); err != nil || !auditPermReduced {
+		t.Fatalf("expected audit permissionsReduced=true, got (%v, %v)", auditPermReduced, err)
 	}
 
 	// Inactive (disabled) user permissions cannot be modified.

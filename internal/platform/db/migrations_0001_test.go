@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -94,26 +93,7 @@ func TestMigration0001IdentityWorkspacesMedia(t *testing.T) {
 		return err
 	})
 
-	// 3. Refresh tokens accept valid row and reject invalid hash / expires_at <= created_at.
-	validHash := strings.Repeat("a", 64)
-	now := time.Now().UTC()
-	rtID := mustUUIDv7(t)
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO magatzem.refresh_tokens (id, user_id, token_hash, expires_at, created_at)
-		VALUES ($1, $2, $3, $4, $5)
-	`, rtID, userID, validHash, now.Add(24*time.Hour), now); err != nil {
-		t.Fatalf("insert refresh_token: %v", err)
-	}
-
-	expectSQLStateInSavepoint(t, ctx, tx, "sp_rt_bad_exp", "23514", func() error {
-		_, err := tx.Exec(ctx, `
-			INSERT INTO magatzem.refresh_tokens (id, user_id, token_hash, expires_at, created_at)
-			VALUES ($1, $2, $3, $4, $5)
-		`, mustUUIDv7(t), userID, strings.Repeat("b", 64), now, now)
-		return err
-	})
-
-	// 4. Workspaces & workspace_members enforce ck_mag_members_owner_all.
+	// 3. Workspaces & workspace_members enforce ck_mag_members_owner_all.
 	wsID := mustUUIDv7(t)
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO magatzem.workspaces (id, name, time_zone, default_currency)

@@ -67,8 +67,8 @@ Todas las respuestas `4xx` / `5xx` devuelven:
 
 | Método y Ruta | Permiso / Scope | Propósito |
 | :--- | :--- | :--- |
-| `POST /v1/auth/login` | Público | Autentica usuario y devuelve `accessToken` + `refreshToken`. |
-| `POST /v1/auth/refresh` | Público | Rota `refreshToken` y emite nuevo `accessToken`. |
+| `GET /v1/auth/config` | Público | Parámetros públicos OIDC de Authentik (`provider`, `issuerUrl`, `audience`) para el flujo PKCE del cliente. |
+| `GET /v1/auth/me` | Autenticado (usuario humano) | Perfil del usuario autenticado (con aprovisionamiento JIT en `magatzem.users`) y sus workspaces activos. |
 | `GET /v1/workspaces/current` | Autenticado | Contexto del workspace activo (`timeZone`, `defaultCurrency`, rol y permisos). |
 | `GET /v1/workspace/members` | `owner` | Lista miembros y permisos vigentes. |
 | `PUT /v1/workspace/members/{userId}/permissions` | `owner` *(online-only)* | Actualiza `inventoryRead`, `inventoryUse`, `inventoryManage`, `analyticsRead`. |
@@ -293,6 +293,6 @@ Respuesta `200 OK`:
 | `UpsertRestockOrder` / `SendRestockOrder` / `ReceiveRestockOrder` | Offline + Online | `inventory_manage` / `use` | Soporta recepción a ciegas offline con conciliación al sincronizar. |
 | `RegisterRfidTag` / `UpdateRfidTag` | Offline + Online | `inventory_manage` | Valida unicidad de `epc` / `tid` (`DUPLICATE_EPC`). |
 | `IngestRfidScanSession` | Online / Middleware (`POST /v1/rfid/scan-sessions`) | `inventory_use` o `rfid:ingest` | Deduplicación de ráfagas + incidencias `unknown_rfid_tag`. |
-| `SetMemberPermissions` | **Online-only** | `owner` | Invalida sesión/cursores si se reducen permisos. |
+| `SetMemberPermissions` | **Online-only** | `owner` | Aplicación RBAC inmediata en servidor (`WorkspaceRBAC`) + evento `sync_change_log` (`members`). |
 | `CreateIntegrationToken` / `RevokeIntegrationToken` | **Online-only** | `owner` | Gestión de credenciales externas. |
 | `ResolveEscalatedSyncConflict` | **Online-only** | `inventory_manage` | Requiere lectura viva de servidor antes de reintentar o descartar. |

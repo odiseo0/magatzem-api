@@ -3,6 +3,11 @@ package wshttp_test
 import (
 	"bytes"
 	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -16,6 +21,7 @@ import (
 	auditrepo "github.com/odiseo0/magatzem-api/internal/audit/repository"
 	authapp "github.com/odiseo0/magatzem-api/internal/auth/application"
 	authdomain "github.com/odiseo0/magatzem-api/internal/auth/domain"
+	"github.com/odiseo0/magatzem-api/internal/auth/oidc"
 	authrepo "github.com/odiseo0/magatzem-api/internal/auth/repository"
 	"github.com/odiseo0/magatzem-api/internal/platform/config"
 	"github.com/odiseo0/magatzem-api/internal/platform/db"
@@ -59,12 +65,50 @@ func mustV7(t *testing.T) uuid.UUID {
 
 func TestWorkspacesHTTPEndpointsAndRBACIsolation(t *testing.T) {
 	pool, ctx := openHTTPTestPool(t)
-	jwtSecret := []byte("workspaces-http-test-jwt-secret-32b")
 	now := time.Now().UTC().Truncate(time.Second)
 
-	authSvc := authapp.NewService(pool, authrepo.NewPostgresRepository(), jwtSecret, 15*time.Minute, 24*time.Hour)
+	rsaPriv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa.GenerateKey: %v", err)
+	}
+	const oidcAud = "magatzem-http-test"
+	const oidcKid = "ws-test-k1"
+	var issuerURL string
+	oidcMux := http.NewServeMux()
+	oidcMux.HandleFunc("GET /application/o/magatzem/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer":   issuerURL,
+			"jwks_uri": issuerURL + "jwks/",
+		})
+	})
+	oidcMux.HandleFunc("GET /application/o/magatzem/jwks/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"keys": []any{map[string]any{
+				"kty": "RSA", "use": "sig", "alg": "RS256", "kid": oidcKid,
+				"n": base64.RawURLEncoding.EncodeToString(rsaPriv.PublicKey.N.Bytes()),
+				"e": base64.RawURLEncoding.EncodeToString([]byte{1, 0, 1}),
+			}},
+		})
+	})
+	oidcSrv := httptest.NewServer(oidcMux)
+	t.Cleanup(oidcSrv.Close)
+	issuerURL = oidcSrv.URL + "/application/o/magatzem/"
+
+	verifier, err := oidc.NewVerifier(oidc.Config{
+		IssuerURL: issuerURL,
+		Audience:  oidcAud,
+		Now:       func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("oidc.NewVerifier: %v", err)
+	}
+	authSvc := authapp.NewService(pool, authrepo.NewPostgresRepository(), verifier, authdomain.AuthPublicConfig{
+		Provider: "authentik", IssuerURL: issuerURL, Audience: oidcAud,
+	})
 	authSvc.WithClock(func() time.Time { return now })
-	wsSvc := wsapp.NewService(pool, wsrepo.NewPostgresRepository(), auditrepo.NewPostgresRepository(), authSvc)
+	wsSvc := wsapp.NewService(pool, wsrepo.NewPostgresRepository(), auditrepo.NewPostgresRepository())
 	wsSvc.WithClock(func() time.Time { return now })
 
 	var logBuf bytes.Buffer
@@ -94,10 +138,10 @@ func TestWorkspacesHTTPEndpointsAndRBACIsolation(t *testing.T) {
 	})
 
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO magatzem.users (id, email, password_hash, full_name, status)
-		VALUES ($1, 'owner-http@magatzem.test', 'h', 'Owner HTTP', 'active'),
-		       ($2, 'member-http@magatzem.test', 'h', 'Member HTTP', 'active')
-	`, ownerID, memberID); err != nil {
+		INSERT INTO magatzem.users (id, auth_issuer, external_subject, email, password_hash, full_name, status)
+		VALUES ($1, $2, 'sub-owner-http', 'owner-http@magatzem.test', NULL, 'Owner HTTP', 'active'),
+		       ($3, $2, 'sub-member-http', 'member-http@magatzem.test', NULL, 'Member HTTP', 'active')
+	`, ownerID, issuerURL, memberID); err != nil {
 		t.Fatalf("seed users: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
@@ -117,14 +161,22 @@ func TestWorkspacesHTTPEndpointsAndRBACIsolation(t *testing.T) {
 		t.Fatalf("seed members: %v", err)
 	}
 
-	ownerJWT, err := authdomain.IssueAccessToken(jwtSecret, ownerID, 15*time.Minute, now)
-	if err != nil {
-		t.Fatalf("issue owner JWT: %v", err)
+	signOIDC := func(sub, email, name string) string {
+		hRaw, _ := json.Marshal(map[string]any{"alg": "RS256", "typ": "at+jwt", "kid": oidcKid})
+		cRaw, _ := json.Marshal(map[string]any{
+			"iss": issuerURL, "aud": oidcAud, "sub": sub, "email": email, "email_verified": true, "name": name,
+			"iat": now.Unix(), "exp": now.Add(15 * time.Minute).Unix(),
+		})
+		in := base64.RawURLEncoding.EncodeToString(hRaw) + "." + base64.RawURLEncoding.EncodeToString(cRaw)
+		sum := sha256.Sum256([]byte(in))
+		sig, signErr := rsa.SignPKCS1v15(rand.Reader, rsaPriv, crypto.SHA256, sum[:])
+		if signErr != nil {
+			t.Fatalf("sign oidc jwt: %v", signErr)
+		}
+		return in + "." + base64.RawURLEncoding.EncodeToString(sig)
 	}
-	memberJWT, err := authdomain.IssueAccessToken(jwtSecret, memberID, 15*time.Minute, now)
-	if err != nil {
-		t.Fatalf("issue member JWT: %v", err)
-	}
+	ownerJWT := signOIDC("sub-owner-http", "owner-http@magatzem.test", "Owner HTTP")
+	memberJWT := signOIDC("sub-member-http", "member-http@magatzem.test", "Member HTTP")
 
 	doReq := func(method, path, jwt, wsHeader, body string) *httptest.ResponseRecorder {
 		var reader *strings.Reader

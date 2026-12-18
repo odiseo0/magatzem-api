@@ -15,33 +15,41 @@ import (
 	"github.com/odiseo0/magatzem-api/internal/platform/db"
 )
 
-const refreshTokenPrefix = "mgz_rt_"
+var (
+	// ErrForbidden signals that an external integration token attempted a human-only endpoint.
+	ErrForbidden = errors.New("forbidden for principal kind")
+	// ErrNotFound signals that the requested user record no longer exists.
+	ErrNotFound = errors.New("user not found")
+)
 
-// Service implements authentication use cases with single-transaction boundaries.
+// OIDCVerifier verifies Authentik-issued OIDC JWTs via Discovery/JWKS and resolves /userinfo on JIT.
+type OIDCVerifier interface {
+	VerifyToken(ctx context.Context, rawToken string) (domain.OIDCClaims, error)
+	FetchUserInfo(ctx context.Context, rawAccessToken, expectedSubject string) (domain.OIDCClaims, error)
+}
+
+// Service implements Authentik OIDC JWT verification, JIT user provisioning, and integration token auth.
 type Service struct {
-	pool       *pgxpool.Pool
-	repo       *repository.PostgresRepository
-	jwtSecret  []byte
-	accessTTL  time.Duration
-	refreshTTL time.Duration
-	now        func() time.Time
+	pool      *pgxpool.Pool
+	repo      *repository.PostgresRepository
+	verifier  OIDCVerifier
+	publicCfg domain.AuthPublicConfig
+	now       func() time.Time
 }
 
 // NewService constructs an auth application Service.
 func NewService(
 	pool *pgxpool.Pool,
 	repo *repository.PostgresRepository,
-	jwtSecret []byte,
-	accessTTL, refreshTTL time.Duration,
+	verifier OIDCVerifier,
+	publicCfg domain.AuthPublicConfig,
 ) *Service {
-	secretCopy := append([]byte(nil), jwtSecret...)
 	return &Service{
-		pool:       pool,
-		repo:       repo,
-		jwtSecret:  secretCopy,
-		accessTTL:  accessTTL,
-		refreshTTL: refreshTTL,
-		now:        func() time.Time { return time.Now().UTC() },
+		pool:      pool,
+		repo:      repo,
+		verifier:  verifier,
+		publicCfg: publicCfg,
+		now:       func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -52,175 +60,12 @@ func (s *Service) WithClock(fn func() time.Time) {
 	}
 }
 
-// RevokeUserSessions revokes all active refresh tokens for userID inside the caller's transaction.
-func (s *Service) RevokeUserSessions(ctx context.Context, tx db.DBTX, userID uuid.UUID, revokedAt time.Time) error {
-	return s.repo.RevokeAllUserRefreshTokens(ctx, tx, userID, revokedAt.UTC())
+// PublicConfig returns public Authentik OIDC parameters required by clients.
+func (s *Service) PublicConfig() domain.AuthPublicConfig {
+	return s.publicCfg
 }
 
-// Login authenticates email+password and issues an access/refresh token pair.
-func (s *Service) Login(ctx context.Context, email, password string) (domain.TokenPair, error) {
-	cleanEmail := strings.TrimSpace(email)
-	if cleanEmail == "" || password == "" {
-		return domain.TokenPair{}, fmt.Errorf("%w: email and password are required", domain.ErrValidation)
-	}
-	if len(cleanEmail) > domain.MaxEmailBytes {
-		return domain.TokenPair{}, fmt.Errorf("%w: email exceeds maximum length", domain.ErrValidation)
-	}
-	if len(password) > domain.MaxPasswordBytes {
-		return domain.TokenPair{}, fmt.Errorf("%w: password exceeds maximum length", domain.ErrValidation)
-	}
-
-	user, err := s.repo.FindUserByEmail(ctx, s.pool, cleanEmail)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			// Run Argon2id against a dummy hash so unknown-email timing mirrors valid lookups.
-			_, _ = domain.VerifyPassword(password, domain.DummyPasswordHash())
-			return domain.TokenPair{}, domain.ErrInvalidCredentials
-		}
-		return domain.TokenPair{}, fmt.Errorf("lookup user: %w", err)
-	}
-
-	matched, err := domain.VerifyPassword(password, user.PasswordHash)
-	if err != nil || !matched || user.Status != "active" {
-		return domain.TokenPair{}, domain.ErrInvalidCredentials
-	}
-
-	now := s.now().UTC()
-	rtID, err := uuid.NewV7()
-	if err != nil {
-		return domain.TokenPair{}, fmt.Errorf("generate refresh token id: %w", err)
-	}
-	rawRefresh, hashRefresh, err := domain.GenerateOpaqueToken(refreshTokenPrefix)
-	if err != nil {
-		return domain.TokenPair{}, err
-	}
-
-	accessToken, err := domain.IssueAccessToken(s.jwtSecret, user.ID, s.accessTTL, now)
-	if err != nil {
-		return domain.TokenPair{}, fmt.Errorf("issue access token: %w", err)
-	}
-
-	err = db.WithTx(ctx, s.pool, func(ctx context.Context, tx db.DBTX) error {
-		return s.repo.InsertRefreshToken(ctx, tx, domain.RefreshTokenRecord{
-			ID:        rtID,
-			UserID:    user.ID,
-			TokenHash: hashRefresh,
-			ExpiresAt: now.Add(s.refreshTTL),
-			CreatedAt: now,
-		})
-	})
-	if err != nil {
-		return domain.TokenPair{}, fmt.Errorf("persist refresh token: %w", err)
-	}
-
-	return domain.TokenPair{
-		AccessToken:  accessToken,
-		RefreshToken: rawRefresh,
-		TokenType:    "Bearer",
-		ExpiresIn:    int64(s.accessTTL.Seconds()),
-	}, nil
-}
-
-// Refresh rotates a valid unrevoked refresh token inside a single transaction and issues a new pair.
-func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (domain.TokenPair, error) {
-	cleanToken := strings.TrimSpace(rawRefreshToken)
-	if cleanToken == "" {
-		return domain.TokenPair{}, fmt.Errorf("%w: refreshToken is required", domain.ErrValidation)
-	}
-	if len(cleanToken) > domain.MaxBearerTokenBytes {
-		return domain.TokenPair{}, fmt.Errorf("%w: refreshToken exceeds maximum length", domain.ErrValidation)
-	}
-
-	now := s.now().UTC()
-	tokenHash := domain.SHA256Hex(cleanToken)
-
-	newID, err := uuid.NewV7()
-	if err != nil {
-		return domain.TokenPair{}, fmt.Errorf("generate refresh token id: %w", err)
-	}
-	newRaw, newHash, err := domain.GenerateOpaqueToken(refreshTokenPrefix)
-	if err != nil {
-		return domain.TokenPair{}, err
-	}
-
-	var (
-		accessToken    string
-		replayDetected bool
-	)
-	err = db.WithTx(ctx, s.pool, func(ctx context.Context, tx db.DBTX) error {
-		rt, err := s.repo.GetRefreshTokenForUpdate(ctx, tx, tokenHash)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return domain.ErrInvalidToken
-			}
-			return fmt.Errorf("lock refresh token: %w", err)
-		}
-		if rt.RevokedAt != nil {
-			// RFC 9700 replay defense: revoke all active sessions for the user and commit before rejecting.
-			if err := s.repo.RevokeAllUserRefreshTokens(ctx, tx, rt.UserID, now); err != nil {
-				return fmt.Errorf("revoke user refresh tokens on replay: %w", err)
-			}
-			replayDetected = true
-			return nil
-		}
-		if !now.Before(rt.ExpiresAt) {
-			return domain.ErrInvalidToken
-		}
-
-		user, err := s.repo.FindUserByID(ctx, tx, rt.UserID)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return domain.ErrInvalidToken
-			}
-			return fmt.Errorf("lookup user: %w", err)
-		}
-		if user.Status != "active" {
-			return domain.ErrInvalidToken
-		}
-
-		// Issue access JWT before committing so a signing error rolls back without burning the old refresh token.
-		accessToken, err = domain.IssueAccessToken(s.jwtSecret, rt.UserID, s.accessTTL, now)
-		if err != nil {
-			return fmt.Errorf("issue access token: %w", err)
-		}
-
-		revoked, err := s.repo.RevokeRefreshToken(ctx, tx, rt.ID, now)
-		if err != nil {
-			return fmt.Errorf("revoke refresh token: %w", err)
-		}
-		if !revoked {
-			return domain.ErrInvalidToken
-		}
-
-		if err := s.repo.InsertRefreshToken(ctx, tx, domain.RefreshTokenRecord{
-			ID:            newID,
-			UserID:        rt.UserID,
-			TokenHash:     newHash,
-			RotatedFromID: &rt.ID,
-			ExpiresAt:     now.Add(s.refreshTTL),
-			CreatedAt:     now,
-		}); err != nil {
-			return fmt.Errorf("insert rotated refresh token: %w", err)
-		}
-
-		return nil
-	})
-	if err != nil {
-		return domain.TokenPair{}, err
-	}
-	if replayDetected {
-		return domain.TokenPair{}, domain.ErrInvalidToken
-	}
-
-	return domain.TokenPair{
-		AccessToken:  accessToken,
-		RefreshToken: newRaw,
-		TokenType:    "Bearer",
-		ExpiresIn:    int64(s.accessTTL.Seconds()),
-	}, nil
-}
-
-// AuthenticateBearer validates a bearer token as either an integration_token (SHA-256) or a user JWT.
+// AuthenticateBearer validates either a local SHA-256 integration_token or an Authentik OIDC JWT (with JIT provisioning).
 func (s *Service) AuthenticateBearer(ctx context.Context, rawToken string) (domain.Principal, error) {
 	token := strings.TrimSpace(rawToken)
 	if token == "" || len(token) > domain.MaxBearerTokenBytes {
@@ -228,7 +73,7 @@ func (s *Service) AuthenticateBearer(ctx context.Context, rawToken string) (doma
 	}
 
 	now := s.now().UTC()
-	if strings.HasPrefix(token, "mgz_it_") || strings.Count(token, ".") != 2 {
+	if strings.HasPrefix(token, "mgz_it_") {
 		tokenHash := domain.SHA256Hex(token)
 		rec, err := s.repo.FindActiveIntegrationTokenByHash(ctx, s.pool, tokenHash, now)
 		if err != nil {
@@ -249,24 +94,163 @@ func (s *Service) AuthenticateBearer(ctx context.Context, rawToken string) (doma
 			Scopes:             rec.Scopes,
 		}, nil
 	}
-
-	userID, err := domain.VerifyAccessToken(s.jwtSecret, token, now)
-	if err != nil {
+	if strings.Count(token, ".") != 2 {
 		return domain.Principal{}, domain.ErrInvalidToken
 	}
-	user, err := s.repo.FindUserByID(ctx, s.pool, userID)
+
+	if s.verifier == nil {
+		return domain.Principal{}, errors.New("oidc verifier is not configured")
+	}
+
+	// Verify signature and JWKS strictly outside any open PostgreSQL transaction.
+	claims, err := s.verifier.VerifyToken(ctx, token)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Principal{}, err
+	}
+	claims, err = domain.NormalizeVerifiedTokenClaims(claims)
+	if err != nil {
+		return domain.Principal{}, err
+	}
+
+	user, err := s.repo.FindUserByOIDCSubject(ctx, s.pool, claims.Issuer, claims.Subject)
+	if err == nil {
+		if user.Status != "active" {
 			return domain.Principal{}, domain.ErrInvalidToken
 		}
-		return domain.Principal{}, fmt.Errorf("lookup user for jwt: %w", err)
+		return domain.Principal{
+			Kind:   domain.PrincipalUser,
+			UserID: user.ID,
+		}, nil
 	}
-	if user.Status != "active" {
-		return domain.Principal{}, domain.ErrInvalidToken
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return domain.Principal{}, fmt.Errorf("lookup oidc user: %w", err)
 	}
 
+	// Stock Authentik access_token may omit email/profile claims: fetch /userinfo outside DB transactions on first JIT access.
+	if claims.Email == "" {
+		uiClaims, uiErr := s.verifier.FetchUserInfo(ctx, token, claims.Subject)
+		if uiErr != nil {
+			return domain.Principal{}, uiErr
+		}
+		claims.Email = uiClaims.Email
+		claims.EmailVerified = claims.EmailVerified || uiClaims.EmailVerified
+		if claims.FullName == "" {
+			claims.FullName = uiClaims.FullName
+		}
+	}
+	provClaims, err := domain.NormalizeProvisioningClaims(claims)
+	if err != nil {
+		return domain.Principal{}, err
+	}
+
+	userID, err := s.provisionOIDCUser(ctx, provClaims, now)
+	if err != nil {
+		return domain.Principal{}, err
+	}
 	return domain.Principal{
 		Kind:   domain.PrincipalUser,
-		UserID: user.ID,
+		UserID: userID,
 	}, nil
+}
+
+func (s *Service) provisionOIDCUser(ctx context.Context, claims domain.OIDCClaims, now time.Time) (uuid.UUID, error) {
+	newID, err := uuid.NewV7()
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("generate user id: %w", err)
+	}
+
+	var resolvedID uuid.UUID
+	err = db.WithTx(ctx, s.pool, func(ctx context.Context, tx db.DBTX) error {
+		u, err := s.repo.FindUserByOIDCSubject(ctx, tx, claims.Issuer, claims.Subject)
+		if err == nil {
+			if u.Status != "active" {
+				return domain.ErrInvalidToken
+			}
+			resolvedID = u.ID
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("lookup oidc user in tx: %w", err)
+		}
+
+		existingByEmail, err := s.repo.FindUserByEmailForUpdate(ctx, tx, claims.Email)
+		if err == nil {
+			// Only bind a verified email onto an active, unlinked local user; never overwrite an existing external identity.
+			if !claims.EmailVerified || existingByEmail.Status != "active" || existingByEmail.ExternalSubject != nil {
+				return domain.ErrInvalidToken
+			}
+			if err := s.repo.BindOIDCSubject(ctx, tx, existingByEmail.ID, claims.Issuer, claims.Subject, claims.FullName, now); err != nil {
+				return fmt.Errorf("bind oidc subject: %w", err)
+			}
+			resolvedID = existingByEmail.ID
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("lookup email for jit provisioning: %w", err)
+		}
+
+		inserted, err := s.repo.InsertOIDCUser(ctx, tx, newID, claims.Issuer, claims.Subject, claims.Email, claims.FullName, now)
+		if err != nil {
+			return fmt.Errorf("insert oidc user: %w", err)
+		}
+		if inserted {
+			resolvedID = newID
+			return nil
+		}
+
+		// Handle concurrent JIT provisioning race on the same (issuer, subject).
+		raceUser, err := s.repo.FindUserByOIDCSubject(ctx, tx, claims.Issuer, claims.Subject)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return domain.ErrInvalidToken
+			}
+			return fmt.Errorf("reselect oidc user after conflict: %w", err)
+		}
+		if raceUser.Status != "active" {
+			return domain.ErrInvalidToken
+		}
+		resolvedID = raceUser.ID
+		return nil
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return resolvedID, nil
+}
+
+// GetProfile returns the authenticated human user's profile and active workspaces inside a repeatable-read snapshot.
+func (s *Service) GetProfile(ctx context.Context, principal domain.Principal) (domain.UserProfile, error) {
+	if principal.Kind != domain.PrincipalUser || principal.UserID == uuid.Nil {
+		return domain.UserProfile{}, ErrForbidden
+	}
+
+	var profile domain.UserProfile
+	err := db.WithRepeatableReadTx(ctx, s.pool, func(ctx context.Context, tx db.DBTX) error {
+		user, err := s.repo.FindUserByID(ctx, tx, principal.UserID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return fmt.Errorf("lookup user profile: %w", err)
+		}
+		if user.Status != "active" {
+			return domain.ErrInvalidToken
+		}
+		workspaces, err := s.repo.ListUserWorkspaces(ctx, tx, user.ID)
+		if err != nil {
+			return fmt.Errorf("list user workspaces: %w", err)
+		}
+		profile = domain.UserProfile{
+			UserID:     user.ID,
+			Email:      user.Email,
+			FullName:   user.FullName,
+			Status:     user.Status,
+			Workspaces: workspaces,
+		}
+		return nil
+	})
+	if err != nil {
+		return domain.UserProfile{}, err
+	}
+	return profile, nil
 }

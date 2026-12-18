@@ -33,7 +33,9 @@ func setIsolatedWorkdir(t *testing.T) string {
 func clearConfigEnv(t *testing.T) {
 	t.Helper()
 	keys := []string{
-		"DATABASE_URL", "HTTP_ADDR", "JWT_SECRET", "ACCESS_TOKEN_TTL", "REFRESH_TOKEN_TTL",
+		"DATABASE_URL", "HTTP_ADDR",
+		"AUTHENTIK_ISSUER_URL", "AUTHENTIK_AUDIENCE", "AUTHENTIK_JWKS_URL", "AUTHENTIK_USERINFO_URL",
+		"AUTHENTIK_JWKS_CACHE_TTL", "AUTHENTIK_CLOCK_SKEW", "AUTHENTIK_HTTP_TIMEOUT",
 		"LOG_LEVEL", "HTTP_READ_HEADER_TIMEOUT", "HTTP_READ_TIMEOUT", "HTTP_WRITE_TIMEOUT",
 		"HTTP_IDLE_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT", "DB_MAX_CONNS", "DB_MIN_CONNS",
 	}
@@ -56,7 +58,8 @@ func TestLoadDefaults(t *testing.T) {
 	clearConfigEnv(t)
 
 	t.Setenv("DATABASE_URL", "postgres://user:supersecret@localhost:5432/magatzem")
-	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
+	t.Setenv("AUTHENTIK_ISSUER_URL", "https://auth.example.com/application/o/magatzem/")
+	t.Setenv("AUTHENTIK_AUDIENCE", "magatzem-client")
 
 	cfg, err := Load()
 	if err != nil {
@@ -65,11 +68,20 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.HTTPAddr != ":8080" {
 		t.Fatalf("HTTPAddr = %q, want :8080", cfg.HTTPAddr)
 	}
-	if cfg.AccessTokenTTL != 15*time.Minute {
-		t.Fatalf("AccessTokenTTL = %v, want 15m", cfg.AccessTokenTTL)
+	if cfg.AuthentikIssuerURL != "https://auth.example.com/application/o/magatzem/" {
+		t.Fatalf("AuthentikIssuerURL = %q", cfg.AuthentikIssuerURL)
 	}
-	if cfg.RefreshTokenTTL != 720*time.Hour {
-		t.Fatalf("RefreshTokenTTL = %v, want 720h", cfg.RefreshTokenTTL)
+	if cfg.AuthentikAudience != "magatzem-client" {
+		t.Fatalf("AuthentikAudience = %q", cfg.AuthentikAudience)
+	}
+	if cfg.AuthentikJWKSCacheTTL != 15*time.Minute {
+		t.Fatalf("AuthentikJWKSCacheTTL = %v, want 15m", cfg.AuthentikJWKSCacheTTL)
+	}
+	if cfg.AuthentikClockSkew != 30*time.Second {
+		t.Fatalf("AuthentikClockSkew = %v, want 30s", cfg.AuthentikClockSkew)
+	}
+	if cfg.AuthentikHTTPTimeout != 5*time.Second {
+		t.Fatalf("AuthentikHTTPTimeout = %v, want 5s", cfg.AuthentikHTTPTimeout)
 	}
 	if cfg.LogLevel != slog.LevelInfo {
 		t.Fatalf("LogLevel = %v, want INFO", cfg.LogLevel)
@@ -86,7 +98,11 @@ func TestLoadOverridesAndDotEnvPrecedence(t *testing.T) {
 	dotEnv := strings.Join([]string{
 		"# comment",
 		`DATABASE_URL="postgres://dotenv:dotenvpass@localhost:5432/db"`,
-		`JWT_SECRET='dotenv-secret-0123456789'`,
+		`AUTHENTIK_ISSUER_URL='https://sso.dotenv.test/application/o/app/'`,
+		`AUTHENTIK_AUDIENCE='dotenv-aud'`,
+		`AUTHENTIK_JWKS_URL='https://sso.dotenv.test/application/o/app/jwks/'`,
+		`AUTHENTIK_USERINFO_URL='https://sso.dotenv.test/application/o/userinfo/'`,
+		`AUTHENTIK_CLOCK_SKEW=0s`,
 		`HTTP_ADDR=":9090"`,
 		`LOG_LEVEL=debug`,
 	}, "\n")
@@ -105,6 +121,18 @@ func TestLoadOverridesAndDotEnvPrecedence(t *testing.T) {
 	}
 	if cfg.DatabaseURL != "postgres://dotenv:dotenvpass@localhost:5432/db" {
 		t.Fatalf("unexpected DatabaseURL: %q", cfg.DatabaseURL)
+	}
+	if cfg.AuthentikIssuerURL != "https://sso.dotenv.test/application/o/app/" {
+		t.Fatalf("unexpected AuthentikIssuerURL: %q", cfg.AuthentikIssuerURL)
+	}
+	if cfg.AuthentikJWKSURL != "https://sso.dotenv.test/application/o/app/jwks/" {
+		t.Fatalf("unexpected AuthentikJWKSURL: %q", cfg.AuthentikJWKSURL)
+	}
+	if cfg.AuthentikUserInfoURL != "https://sso.dotenv.test/application/o/userinfo/" {
+		t.Fatalf("unexpected AuthentikUserInfoURL: %q", cfg.AuthentikUserInfoURL)
+	}
+	if cfg.AuthentikClockSkew != 0 {
+		t.Fatalf("expected 0s clock skew allowed, got %v", cfg.AuthentikClockSkew)
 	}
 	if cfg.HTTPAddr != "127.0.0.1:8181" {
 		t.Fatalf("HTTPAddr = %q, want process env override", cfg.HTTPAddr)
@@ -126,15 +154,44 @@ func TestLoadValidationAndRedaction(t *testing.T) {
 	}
 
 	t.Setenv("DATABASE_URL", "postgres://u:secret-db-pass@localhost:5432/db")
-	t.Setenv("JWT_SECRET", "short-secret")
-	if _, err := Load(); err == nil || strings.Contains(err.Error(), "short-secret") {
-		t.Fatalf("expected error without leaking secret, got: %v", err)
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error when AUTHENTIK_ISSUER_URL is missing")
 	}
 
-	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
+	t.Setenv("AUTHENTIK_ISSUER_URL", "ftp://invalid-scheme/app/")
+	t.Setenv("AUTHENTIK_AUDIENCE", "aud-1")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for invalid AUTHENTIK_ISSUER_URL scheme")
+	}
+
+	t.Setenv("AUTHENTIK_ISSUER_URL", "https://auth.example.com/application/o/magatzem/")
+	t.Setenv("AUTHENTIK_AUDIENCE", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error when AUTHENTIK_AUDIENCE is empty")
+	}
+
+	t.Setenv("AUTHENTIK_AUDIENCE", "magatzem-client")
+	t.Setenv("AUTHENTIK_JWKS_URL", "not-a-url")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for invalid AUTHENTIK_JWKS_URL")
+	}
+
+	t.Setenv("AUTHENTIK_JWKS_URL", "")
+	t.Setenv("AUTHENTIK_USERINFO_URL", "not-a-userinfo-url")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for invalid AUTHENTIK_USERINFO_URL")
+	}
+
+	t.Setenv("AUTHENTIK_USERINFO_URL", "")
+	t.Setenv("AUTHENTIK_CLOCK_SKEW", "-1s")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for negative AUTHENTIK_CLOCK_SKEW")
+	}
+
+	t.Setenv("AUTHENTIK_CLOCK_SKEW", "10s")
 	t.Setenv("HTTP_READ_TIMEOUT", "-5s")
 	if _, err := Load(); err == nil {
-		t.Fatal("expected error for negative duration")
+		t.Fatal("expected error for negative HTTP_READ_TIMEOUT")
 	}
 
 	t.Setenv("HTTP_READ_TIMEOUT", "10s")
@@ -160,11 +217,11 @@ func TestLoadValidationAndRedaction(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
 	logger.Info("loaded config", slog.Any("cfg", cfg))
 	logged := buf.String()
-	if strings.Contains(logged, "secret-db-pass") || strings.Contains(logged, "0123456789abcdef") {
-		t.Fatalf("secrets leaked in slog output: %s", logged)
+	if strings.Contains(logged, "secret-db-pass") {
+		t.Fatalf("DatabaseURL leaked in slog output: %s", logged)
 	}
-	if strings.Contains(cfg.String(), "secret-db-pass") || strings.Contains(cfg.String(), "0123456789abcdef") {
-		t.Fatalf("secrets leaked in String(): %s", cfg.String())
+	if strings.Contains(cfg.String(), "secret-db-pass") {
+		t.Fatalf("DatabaseURL leaked in String(): %s", cfg.String())
 	}
 }
 
@@ -186,7 +243,7 @@ func TestLoadDotEnvBOMAndNoProcessEnvMutation(t *testing.T) {
 	dir := setIsolatedWorkdir(t)
 	clearConfigEnv(t)
 
-	dotEnv := "\uFEFFDATABASE_URL=postgres://bom:secret@localhost:5432/bomdb\nJWT_SECRET=bom-secret-0123456789\n"
+	dotEnv := "\uFEFFDATABASE_URL=postgres://bom:secret@localhost:5432/bomdb\nAUTHENTIK_ISSUER_URL=https://auth.example.com/application/o/magatzem/\nAUTHENTIK_AUDIENCE=magatzem-client\n"
 	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(dotEnv), 0o600); err != nil {
 		t.Fatalf("write .env: %v", err)
 	}
@@ -201,7 +258,7 @@ func TestLoadDotEnvBOMAndNoProcessEnvMutation(t *testing.T) {
 	if _, ok := os.LookupEnv("DATABASE_URL"); ok {
 		t.Fatal("Load() mutated os.Environ for DATABASE_URL")
 	}
-	if _, ok := os.LookupEnv("JWT_SECRET"); ok {
-		t.Fatal("Load() mutated os.Environ for JWT_SECRET")
+	if _, ok := os.LookupEnv("AUTHENTIK_ISSUER_URL"); ok {
+		t.Fatal("Load() mutated os.Environ for AUTHENTIK_ISSUER_URL")
 	}
 }

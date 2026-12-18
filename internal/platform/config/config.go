@@ -5,14 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 )
-
-const minJWTSecretLen = 16
 
 // DatabaseConfig holds PostgreSQL connection pool configuration.
 type DatabaseConfig struct {
@@ -39,9 +38,13 @@ func (c DatabaseConfig) String() string {
 type Config struct {
 	DatabaseURL           string
 	HTTPAddr              string
-	JWTSecret             string
-	AccessTokenTTL        time.Duration
-	RefreshTokenTTL       time.Duration
+	AuthentikIssuerURL    string
+	AuthentikAudience     string
+	AuthentikJWKSURL      string
+	AuthentikUserInfoURL  string
+	AuthentikJWKSCacheTTL time.Duration
+	AuthentikClockSkew    time.Duration
+	AuthentikHTTPTimeout  time.Duration
 	LogLevel              slog.Level
 	HTTPReadHeaderTimeout time.Duration
 	HTTPReadTimeout       time.Duration
@@ -58,9 +61,13 @@ func (c Config) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("database_url", "[REDACTED]"),
 		slog.String("http_addr", c.HTTPAddr),
-		slog.String("jwt_secret", "[REDACTED]"),
-		slog.Duration("access_token_ttl", c.AccessTokenTTL),
-		slog.Duration("refresh_token_ttl", c.RefreshTokenTTL),
+		slog.String("authentik_issuer_url", c.AuthentikIssuerURL),
+		slog.String("authentik_audience", c.AuthentikAudience),
+		slog.String("authentik_jwks_url", c.AuthentikJWKSURL),
+		slog.String("authentik_userinfo_url", c.AuthentikUserInfoURL),
+		slog.Duration("authentik_jwks_cache_ttl", c.AuthentikJWKSCacheTTL),
+		slog.Duration("authentik_clock_skew", c.AuthentikClockSkew),
+		slog.Duration("authentik_http_timeout", c.AuthentikHTTPTimeout),
 		slog.String("log_level", c.LogLevel.String()),
 		slog.Duration("http_read_header_timeout", c.HTTPReadHeaderTimeout),
 		slog.Duration("http_read_timeout", c.HTTPReadTimeout),
@@ -74,7 +81,8 @@ func (c Config) LogValue() slog.Value {
 
 // String redacts sensitive credentials.
 func (c Config) String() string {
-	return fmt.Sprintf("Config{HTTPAddr:%s LogLevel:%s DatabaseURL:[REDACTED] JWTSecret:[REDACTED]}", c.HTTPAddr, c.LogLevel.String())
+	return fmt.Sprintf("Config{HTTPAddr:%s LogLevel:%s AuthentikIssuerURL:%s AuthentikAudience:%s DatabaseURL:[REDACTED]}",
+		c.HTTPAddr, c.LogLevel.String(), c.AuthentikIssuerURL, c.AuthentikAudience)
 }
 
 type envLookup func(key string) (string, bool)
@@ -100,15 +108,39 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
-	jwtSecret := ""
-	if v, ok := lookup("JWT_SECRET"); ok {
-		jwtSecret = strings.TrimSpace(v)
+	authentikIssuerURL := ""
+	if v, ok := lookup("AUTHENTIK_ISSUER_URL"); ok {
+		authentikIssuerURL = strings.TrimSpace(v)
 	}
-	if jwtSecret == "" {
-		return Config{}, errors.New("JWT_SECRET is required")
+	if authentikIssuerURL == "" {
+		return Config{}, errors.New("AUTHENTIK_ISSUER_URL is required")
 	}
-	if len(jwtSecret) < minJWTSecretLen {
-		return Config{}, fmt.Errorf("JWT_SECRET must be at least %d bytes", minJWTSecretLen)
+	if err := validateHTTPURL("AUTHENTIK_ISSUER_URL", authentikIssuerURL); err != nil {
+		return Config{}, err
+	}
+
+	authentikAudience := ""
+	if v, ok := lookup("AUTHENTIK_AUDIENCE"); ok {
+		authentikAudience = strings.TrimSpace(v)
+	}
+	if authentikAudience == "" {
+		return Config{}, errors.New("AUTHENTIK_AUDIENCE is required")
+	}
+
+	authentikJWKSURL := ""
+	if v, ok := lookup("AUTHENTIK_JWKS_URL"); ok && strings.TrimSpace(v) != "" {
+		authentikJWKSURL = strings.TrimSpace(v)
+		if err := validateHTTPURL("AUTHENTIK_JWKS_URL", authentikJWKSURL); err != nil {
+			return Config{}, err
+		}
+	}
+
+	authentikUserInfoURL := ""
+	if v, ok := lookup("AUTHENTIK_USERINFO_URL"); ok && strings.TrimSpace(v) != "" {
+		authentikUserInfoURL = strings.TrimSpace(v)
+		if err := validateHTTPURL("AUTHENTIK_USERINFO_URL", authentikUserInfoURL); err != nil {
+			return Config{}, err
+		}
 	}
 
 	httpAddr := ":8080"
@@ -116,11 +148,15 @@ func Load() (Config, error) {
 		httpAddr = strings.TrimSpace(v)
 	}
 
-	accessTTL, err := parseDurationEnv(lookup, "ACCESS_TOKEN_TTL", 15*time.Minute)
+	jwksCacheTTL, err := parseDurationEnv(lookup, "AUTHENTIK_JWKS_CACHE_TTL", 15*time.Minute)
 	if err != nil {
 		return Config{}, err
 	}
-	refreshTTL, err := parseDurationEnv(lookup, "REFRESH_TOKEN_TTL", 720*time.Hour)
+	clockSkew, err := parseNonNegativeDurationEnv(lookup, "AUTHENTIK_CLOCK_SKEW", 30*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+	authentikHTTPTimeout, err := parseDurationEnv(lookup, "AUTHENTIK_HTTP_TIMEOUT", 5*time.Second)
 	if err != nil {
 		return Config{}, err
 	}
@@ -153,9 +189,13 @@ func Load() (Config, error) {
 	return Config{
 		DatabaseURL:           dbCfg.DatabaseURL,
 		HTTPAddr:              httpAddr,
-		JWTSecret:             jwtSecret,
-		AccessTokenTTL:        accessTTL,
-		RefreshTokenTTL:       refreshTTL,
+		AuthentikIssuerURL:    authentikIssuerURL,
+		AuthentikAudience:     authentikAudience,
+		AuthentikJWKSURL:      authentikJWKSURL,
+		AuthentikUserInfoURL:  authentikUserInfoURL,
+		AuthentikJWKSCacheTTL: jwksCacheTTL,
+		AuthentikClockSkew:    clockSkew,
+		AuthentikHTTPTimeout:  authentikHTTPTimeout,
 		LogLevel:              logLevel,
 		HTTPReadHeaderTimeout: readHeaderTimeout,
 		HTTPReadTimeout:       readTimeout,
@@ -201,6 +241,14 @@ func loadDatabaseFromEnv(lookup envLookup) (DatabaseConfig, error) {
 	}, nil
 }
 
+func validateHTTPURL(key, raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%s must be a valid http or https URL", key)
+	}
+	return nil
+}
+
 func parseDurationEnv(lookup envLookup, key string, fallback time.Duration) (time.Duration, error) {
 	raw, ok := lookup(key)
 	if !ok || strings.TrimSpace(raw) == "" {
@@ -212,6 +260,21 @@ func parseDurationEnv(lookup envLookup, key string, fallback time.Duration) (tim
 	}
 	if d <= 0 {
 		return 0, fmt.Errorf("%s must be > 0", key)
+	}
+	return d, nil
+}
+
+func parseNonNegativeDurationEnv(lookup envLookup, key string, fallback time.Duration) (time.Duration, error) {
+	raw, ok := lookup(key)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return fallback, nil
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a valid duration", key)
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("%s must be >= 0", key)
 	}
 	return d, nil
 }

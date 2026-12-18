@@ -12,7 +12,9 @@ import (
 
 	"github.com/odiseo0/magatzem-api/internal/audit/repository"
 	"github.com/odiseo0/magatzem-api/internal/auth/application"
+	authdomain "github.com/odiseo0/magatzem-api/internal/auth/domain"
 	authhttp "github.com/odiseo0/magatzem-api/internal/auth/http"
+	authoidc "github.com/odiseo0/magatzem-api/internal/auth/oidc"
 	authrepo "github.com/odiseo0/magatzem-api/internal/auth/repository"
 	"github.com/odiseo0/magatzem-api/internal/platform/config"
 	"github.com/odiseo0/magatzem-api/internal/platform/db"
@@ -46,10 +48,28 @@ func main() {
 	}
 	defer pool.Close()
 
+	oidcVerifier, err := authoidc.NewVerifier(authoidc.Config{
+		IssuerURL:   cfg.AuthentikIssuerURL,
+		Audience:    cfg.AuthentikAudience,
+		JWKSURL:     cfg.AuthentikJWKSURL,
+		UserInfoURL: cfg.AuthentikUserInfoURL,
+		CacheTTL:    cfg.AuthentikJWKSCacheTTL,
+		ClockSkew:   cfg.AuthentikClockSkew,
+		HTTPTimeout: cfg.AuthentikHTTPTimeout,
+	})
+	if err != nil {
+		logger.Error("configure authentik oidc verifier", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+
 	authRepo := authrepo.NewPostgresRepository()
-	authSvc := application.NewService(pool, authRepo, []byte(cfg.JWTSecret), cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
+	authSvc := application.NewService(pool, authRepo, oidcVerifier, authdomain.AuthPublicConfig{
+		Provider:  "authentik",
+		IssuerURL: cfg.AuthentikIssuerURL,
+		Audience:  cfg.AuthentikAudience,
+	})
 	auditRepo := repository.NewPostgresRepository()
-	wsSvc := wsapp.NewService(pool, wsrepo.NewPostgresRepository(), auditRepo, authSvc)
+	wsSvc := wsapp.NewService(pool, wsrepo.NewPostgresRepository(), auditRepo)
 	authMw := httputil.Auth(authSvc, logger)
 
 	// Go 1.22+ method-prefixed routing via standard library ServeMux.
@@ -64,7 +84,7 @@ func main() {
 		}
 		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	authhttp.NewHandler(authSvc, logger).RegisterRoutes(mux)
+	authhttp.NewHandler(authSvc, authMw, logger).RegisterRoutes(mux)
 	wshttp.NewHandler(wsSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
 
 	handler := httputil.Chain(

@@ -19,18 +19,12 @@ import (
 
 const integrationTokenPrefix = "mgz_it_"
 
-// SessionRevoker revokes active user sessions inside an existing application transaction.
-type SessionRevoker interface {
-	RevokeUserSessions(ctx context.Context, tx db.DBTX, userID uuid.UUID, revokedAt time.Time) error
-}
-
 // Service implements multi-tenant workspace RBAC, member permissions, and integration token management.
 type Service struct {
-	pool     *pgxpool.Pool
-	repo     *repository.PostgresRepository
-	audit    *auditrepo.PostgresRepository
-	sessions SessionRevoker
-	now      func() time.Time
+	pool  *pgxpool.Pool
+	repo  *repository.PostgresRepository
+	audit *auditrepo.PostgresRepository
+	now   func() time.Time
 }
 
 // NewService constructs a workspaces application Service.
@@ -38,14 +32,12 @@ func NewService(
 	pool *pgxpool.Pool,
 	repo *repository.PostgresRepository,
 	audit *auditrepo.PostgresRepository,
-	sessions SessionRevoker,
 ) *Service {
 	return &Service{
-		pool:     pool,
-		repo:     repo,
-		audit:    audit,
-		sessions: sessions,
-		now:      func() time.Time { return time.Now().UTC() },
+		pool:  pool,
+		repo:  repo,
+		audit: audit,
+		now:   func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -207,15 +199,6 @@ func (s *Service) UpdateMemberPermissions(
 		saved.UserStatus = target.UserStatus
 		updated = saved
 
-		if reduced {
-			if s.sessions == nil {
-				return errors.New("session revoker is not configured")
-			}
-			if err := s.sessions.RevokeUserSessions(ctx, tx, targetUserID, now); err != nil {
-				return fmt.Errorf("revoke member sessions: %w", err)
-			}
-		}
-
 		if _, err := s.repo.AppendSyncChange(ctx, tx, workspaceID, "members", "workspace_member", updated.ID, "upsert", updated, now); err != nil {
 			return fmt.Errorf("append member sync change: %w", err)
 		}
@@ -229,10 +212,10 @@ func (s *Service) UpdateMemberPermissions(
 			EntityType:  "workspace_member",
 			EntityID:    &entityID,
 			Metadata: map[string]any{
-				"targetUserId":    targetUserID.String(),
-				"version":         updated.Version,
-				"permissions":     updated.Permissions,
-				"sessionsRevoked": reduced,
+				"targetUserId":       targetUserID.String(),
+				"version":            updated.Version,
+				"permissions":        updated.Permissions,
+				"permissionsReduced": reduced,
 			},
 			OccurredAt: now,
 		}); err != nil {
