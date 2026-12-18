@@ -33,15 +33,20 @@ El servidor (`magatzem-api`) utiliza **PostgreSQL 16+** bajo el esquema dedicado
    * Columnas: `id` (`uuid` PK UUIDv7), `email` (`text` NOT NULL, `CHECK (btrim(email) <> '')`), `password_hash` (`text` NOT NULL), `full_name` (`text` NOT NULL, `CHECK (btrim(full_name) <> '')`), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK (status IN ('active', 'disabled'))`), `created_at` (`timestamptz` NOT NULL), `updated_at` (`timestamptz` NOT NULL), `version` (`integer` NOT NULL DEFAULT `1`).
    * Índices: `uq_mag_users_email` sobre `(lower(btrim(email)))`.
 
-2. **`workspaces`**
-   * Columnas: `id` (`uuid` PK UUIDv7), `name` (`text` NOT NULL, `CHECK (btrim(name) <> '')`), `time_zone` (`text` NOT NULL DEFAULT `'UTC'`), `default_currency` (`text` NOT NULL DEFAULT `'USD'`, `CHECK (btrim(default_currency) ~ '^[A-Z]{3}$')`), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK (status IN ('active', 'archived'))`), `created_at`, `updated_at`, `version`.
+2. **`refresh_tokens`**
+   * Propósito: *refresh tokens* rotatorios y revocables para sesiones de usuario (`POST /v1/auth/refresh`).
+   * Columnas: `id` (`uuid` PK UUIDv7), `user_id` (`uuid` NOT NULL, FK a `users`, `RESTRICT`), `token_hash` (`text` NOT NULL, SHA-256 hex `^[0-9a-f]{64}$`), `rotated_from_id` (`uuid` opcional, auto-FK a `refresh_tokens`, `RESTRICT`, `CHECK (rotated_from_id IS NULL OR rotated_from_id <> id)`), `expires_at` (`timestamptz` finito NOT NULL, `CHECK (expires_at > created_at)`), `revoked_at` (`timestamptz` finito opcional), `created_at` (`timestamptz` finito NOT NULL).
+   * Índices: `uq_mag_refresh_token_hash` único sobre `(token_hash)`, `ix_mag_refresh_user` sobre `(user_id, created_at DESC)`.
 
-3. **`workspace_members`**
+3. **`workspaces`**
+   * Columnas: `id` (`uuid` PK UUIDv7), `name` (`text` NOT NULL, `CHECK (btrim(name) <> '')`), `time_zone` (`text` NOT NULL DEFAULT `'UTC'`), `default_currency` (`text` NOT NULL DEFAULT `'USD'`, `CHECK (default_currency ~ '^[A-Z]{3}$')`), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK (status IN ('active', 'archived'))`), `created_at`, `updated_at`, `version`.
+
+4. **`workspace_members`**
    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`, `RESTRICT`), `user_id` (`uuid` NOT NULL, FK a `users`, `RESTRICT`), `role` (`text` NOT NULL, `CHECK (role IN ('owner', 'member'))`), `inventory_read` (`text` NOT NULL DEFAULT `'none'`, `CHECK (inventory_read IN ('none', 'granted'))`), `inventory_use` (`text` NOT NULL DEFAULT `'none'`, `CHECK (inventory_use IN ('none', 'granted'))`), `inventory_manage` (`text` NOT NULL DEFAULT `'none'`, `CHECK (inventory_manage IN ('none', 'granted'))`), `analytics_read` (`text` NOT NULL DEFAULT `'none'`, `CHECK (analytics_read IN ('none', 'granted'))`), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK (status IN ('active', 'revoked'))`), `created_at`, `updated_at`, `version`.
    * Regla `ck_mag_members_owner_all`: si `role = 'owner'`, los cuatro permisos deben ser `'granted'`.
    * Claves/índices: `UNIQUE (workspace_id, id)`, `UNIQUE (workspace_id, user_id)`.
 
-4. **`integration_tokens`**
+5. **`integration_tokens`**
    * Propósito: credenciales dedicadas para aplicaciones móviles compañeras, lectores o portales RFID externos.
    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`, `RESTRICT`), `name` (`text` NOT NULL, `CHECK (btrim(name) <> '')`), `token_prefix` (`text` NOT NULL), `token_hash` (`text` NOT NULL, SHA-256 hex), `scopes` (`text[]` NOT NULL, `CHECK (cardinality(scopes) >= 1 AND scopes <@ ARRAY['rfid:ingest','inventory:read','inventory:use','inventory:manage']::text[])`), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK (status IN ('active', 'revoked'))`), `expires_at` (`timestamptz` opcional), `last_used_at` (`timestamptz` opcional), `created_by_user_id` (`uuid` NOT NULL, FK a `users`), `created_at`, `updated_at`.
    * Claves/índices: `UNIQUE (workspace_id, id)`, `UNIQUE (token_hash)`.
@@ -50,7 +55,7 @@ El servidor (`magatzem-api`) utiliza **PostgreSQL 16+** bajo el esquema dedicado
 
 ### 2.2 Almacenamiento de Medios (Garage S3)
 
-5. **`media_assets`**
+6. **`media_assets`**
    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`, `RESTRICT`), `bucket` (`text` NOT NULL), `object_key` (`text` NOT NULL), `purpose` (`text` NOT NULL, `CHECK (purpose IN ('item_photo', 'incident_photo', 'document'))`), `mime_type` (`text` NOT NULL, `CHECK (btrim(mime_type) <> '')`), `byte_size` (`bigint` NOT NULL, `CHECK (byte_size > 0)`), `sha256` (`text` opcional, `CHECK (sha256 IS NULL OR sha256 ~ '^[0-9a-f]{64}$')`), `status` (`text` NOT NULL DEFAULT `'pending_upload'`, `CHECK (status IN ('pending_upload', 'ready', 'deleted'))`), `created_by_user_id` (`uuid` NOT NULL, FK a `users`), `confirmed_at` (`timestamptz` opcional), `created_at`, `updated_at`.
    * Claves/índices: `UNIQUE (workspace_id, id)`, `UNIQUE (bucket, object_key)`, índice `ix_mag_media_status` sobre `(workspace_id, status, created_at DESC)`.
 
@@ -58,16 +63,16 @@ El servidor (`magatzem-api`) utiliza **PostgreSQL 16+** bajo el esquema dedicado
 
 ### 2.3 Estructura Física, Proveedores y Catálogo
 
-6. **`locations`**
+7. **`locations`**
    * Propósito: jerarquía espacial multi-nivel (`Almacén → Zona → Pasillo → Estante → Bin`) con soporte de QR, RFID/NFC y coordenadas opcionales para mapa visual.
    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`), `parent_id` (`uuid` opcional, FK compuesta `(workspace_id, parent_id)` a `locations(workspace_id, id)`, `RESTRICT`, `CHECK (parent_id IS NULL OR parent_id <> id)`), `name` (`text` NOT NULL, `CHECK (btrim(name) <> '')`), `code` (`text` NOT NULL, `CHECK (btrim(code) <> '')`), `location_type` (`text` NOT NULL, `CHECK (location_type IN ('warehouse', 'zone', 'aisle', 'rack', 'bin'))`), `location_role` (`text` NOT NULL DEFAULT `'reserve'`, `CHECK (location_role IN ('pick_face', 'reserve', 'dock', 'quarantine', 'transit'))`), `qr_token` (`text` NOT NULL, `CHECK (btrim(qr_token) <> '')`), `rfid_epc` (`text` opcional, `CHECK (rfid_epc IS NULL OR btrim(rfid_epc) <> '')`), `map_x` (`numeric(8, 2)` opcional), `map_y` (`numeric(8, 2)` opcional), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK (status IN ('active', 'inactive'))`), `created_at`, `updated_at`, `version`.
-   * Claves/índices: `UNIQUE (workspace_id, id)`, `uq_mag_loc_code` sobre `(workspace_id, lower(btrim(code)))`, `uq_mag_loc_qr` sobre `(workspace_id, qr_token)`, índice único parcial `uq_mag_loc_rfid_epc` sobre `(workspace_id, rfid_epc) WHERE rfid_epc IS NOT NULL`, `ix_mag_loc_parent` sobre `(workspace_id, parent_id, status)`.
+   * Claves/índices: `UNIQUE (workspace_id, id)`, `uq_mag_loc_code` sobre `(workspace_id, lower(btrim(code)))`, `uq_mag_loc_qr` sobre `(workspace_id, qr_token)`, índice único parcial `uq_mag_loc_rfid_epc` sobre `(workspace_id, upper(btrim(rfid_epc))) WHERE rfid_epc IS NOT NULL`, `ix_mag_loc_parent` sobre `(workspace_id, parent_id, status)`.
 
-7. **`suppliers`**
+8. **`suppliers`**
    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`), `name` (`text` NOT NULL, `CHECK (btrim(name) <> '')`), `phone_code` (`text` opcional), `phone` (`text` opcional, `CHECK (phone IS NULL OR btrim(phone) <> '')`), `email` (`text` opcional, `CHECK (email IS NULL OR btrim(email) <> '')`), `avg_lead_time_days` (`integer` opcional, `CHECK (avg_lead_time_days IS NULL OR avg_lead_time_days >= 0)`), `notes` (`text` opcional), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK (status IN ('active', 'inactive'))`), `created_at`, `updated_at`, `version`.
    * Claves/índices: `UNIQUE (workspace_id, id)`, `uq_mag_sup_name` sobre `(workspace_id, lower(btrim(name)))`.
 
-8. **`items`**
+9. **`items`**
    * Propósito: ficha maestra adaptativa según `item_kind`.
    * Columnas:
      * Identidad: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`), `sku` (`text` opcional), `barcode` (`text` opcional), `qr_token` (`text` NOT NULL), `name` (`text` NOT NULL, `CHECK (btrim(name) <> '')`), `photo_media_id` (`uuid` opcional, FK compuesta `(workspace_id, photo_media_id)` a `media_assets`), `template_item_code` (`text` opcional).
@@ -78,27 +83,27 @@ El servidor (`magatzem-api`) utiliza **PostgreSQL 16+** bajo el esquema dedicado
      * Ciclo de vida: `notes` (`text` opcional), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK (status IN ('active', 'inactive'))`), `created_at`, `updated_at`, `version`.
    * Claves/índices: `UNIQUE (workspace_id, id)`, `uq_mag_items_qr` sobre `(workspace_id, qr_token)`, índices parciales `uq_mag_items_sku` `(workspace_id, lower(btrim(sku))) WHERE sku IS NOT NULL`, `uq_mag_items_barcode` `(workspace_id, barcode) WHERE barcode IS NOT NULL`, `uq_mag_items_tpl` `(workspace_id, template_item_code) WHERE template_item_code IS NOT NULL`, `ix_mag_items_status` `(workspace_id, status, item_kind)`.
 
-9. **`item_uoms`**
-   * Propósito: conversiones Multi-UOM (compra por caja máster/palé, almacenaje y despacho en unidad base).
-   * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL), `item_id` (`uuid` NOT NULL, FK compuesta a `items`), `uom_code` (`text` NOT NULL), `uom_label` (`text` NOT NULL), `factor_to_base` (`integer` NOT NULL, `CHECK (factor_to_base > 0)`), `barcode` (`text` opcional), `usage_role` (`text` NOT NULL, `CHECK (usage_role IN ('purchase', 'storage', 'dispatch'))`), `created_at`, `updated_at`, `version`.
-   * Claves/índices: `UNIQUE (workspace_id, id)`, `UNIQUE (workspace_id, item_id, uom_code)`, índice único parcial `uq_mag_item_uoms_barcode` sobre `(workspace_id, barcode) WHERE barcode IS NOT NULL`.
+10. **`item_uoms`**
+    * Propósito: conversiones Multi-UOM (compra por caja máster/palé, almacenaje y despacho en unidad base).
+    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL), `item_id` (`uuid` NOT NULL, FK compuesta a `items`), `uom_code` (`text` NOT NULL), `uom_label` (`text` NOT NULL), `factor_to_base` (`integer` NOT NULL, `CHECK (factor_to_base > 0)`), `barcode` (`text` opcional), `usage_role` (`text` NOT NULL, `CHECK (usage_role IN ('purchase', 'storage', 'dispatch'))`), `created_at`, `updated_at`, `version`.
+    * Claves/índices: `UNIQUE (workspace_id, id)`, `UNIQUE (workspace_id, item_id, id)`, índice único `uq_mag_uoms_item_code` sobre `(workspace_id, item_id, lower(btrim(uom_code)))`, índice único parcial `uq_mag_item_uoms_barcode` sobre `(workspace_id, barcode) WHERE barcode IS NOT NULL`.
 
 ---
 
 ### 2.4 Existencias por Ubicación, Lotes FEFO y Etiquetas RFID
 
-10. **`stock_balances`**
+11. **`stock_balances`**
     * Propósito: saldo físico actual por `(item_id, location_id)` derivado transaccionalmente de los movimientos del Kardex (soporta *pick face* vs. reserva y transferencias).
     * Columnas: `workspace_id` (`uuid` NOT NULL), `item_id` (`uuid` NOT NULL, FK compuesta a `items`), `location_id` (`uuid` NOT NULL, FK compuesta a `locations`), `qty_on_hand` (`integer` NOT NULL DEFAULT `0`, `CHECK (qty_on_hand >= 0)`), `updated_at` (`timestamptz` NOT NULL).
     * Claves/índices: `PRIMARY KEY (workspace_id, item_id, location_id)`, índice `ix_mag_bal_location` sobre `(workspace_id, location_id, item_id)`.
 
-11. **`batches`** *(exclusivo para `expirable_consumable`)*
-    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL), `item_id` (`uuid` NOT NULL, FK compuesta a `items`), `location_id` (`uuid` NOT NULL, FK compuesta a `locations`), `batch_code` (`text` NOT NULL, `CHECK (btrim(batch_code) <> '')`), `expires_at` (`date` finito NOT NULL), `qty_remaining` (`integer` NOT NULL DEFAULT `0`, `CHECK (qty_remaining >= 0)`), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK ((status = 'depleted' AND qty_remaining = 0) OR (status = 'active' AND qty_remaining > 0) OR (status = 'quarantined'))`), `quarantine_reason` (`text` opcional, `CHECK (quarantine_reason IS NULL OR btrim(quarantine_reason) <> '')`), `created_at`, `updated_at`, `version`.
-    * Claves/índices: `UNIQUE (workspace_id, id)`, `UNIQUE (workspace_id, item_id, location_id, batch_code, expires_at)`, índice FEFO `ix_mag_batches_fefo` sobre `(workspace_id, item_id, status, expires_at, id)`.
+12. **`batches`** *(exclusivo para `expirable_consumable`)*
+    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL), `item_id` (`uuid` NOT NULL, FK compuesta a `items`), `location_id` (`uuid` NOT NULL, FK compuesta a `locations`), `batch_code` (`text` NOT NULL, `CHECK (btrim(batch_code) <> '')`), `expires_at` (`date` finito NOT NULL), `qty_remaining` (`integer` NOT NULL DEFAULT `0`, `CHECK (qty_remaining >= 0)`), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK ((status = 'depleted' AND qty_remaining = 0) OR (status = 'active' AND qty_remaining > 0) OR (status = 'quarantined'))`), `quarantine_reason` (`text` opcional, obligatorio cuando `status = 'quarantined'`, `CHECK (quarantine_reason IS NULL OR btrim(quarantine_reason) <> '')`), `created_at`, `updated_at`, `version`.
+    * Claves/índices: `UNIQUE (workspace_id, id)`, `UNIQUE (workspace_id, item_id, id)`, `UNIQUE (workspace_id, item_id, location_id, id)`, `UNIQUE (workspace_id, item_id, location_id, batch_code, expires_at)`, índice FEFO `ix_mag_batches_fefo` sobre `(workspace_id, item_id, status, expires_at, id)`.
 
-12. **`rfid_tags`**
+13. **`rfid_tags`**
     * Propósito: registro de etiquetas RFID (UHF/NFC) asignadas a instancias físicas (relación N:1 frente a catálogo/lote/ubicación).
-    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`), `epc` (`text` NOT NULL, `CHECK (btrim(epc) <> '')`), `tid` (`text` opcional, `CHECK (tid IS NULL OR btrim(tid) <> '')`), `tag_type` (`text` NOT NULL, `CHECK (tag_type IN ('uhf', 'nfc'))`), `target_type` (`text` NOT NULL, `CHECK (target_type IN ('item_unit', 'item_uom_pack', 'batch', 'reusable_asset', 'location'))`), `item_id` (`uuid` opcional, FK compuesta a `items`), `item_uom_id` (`uuid` opcional, FK compuesta a `item_uoms`), `batch_id` (`uuid` opcional, FK compuesta a `batches`), `location_id` (`uuid` opcional, FK compuesta a `locations`), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK (status IN ('active', 'dispatched', 'detached', 'damaged', 'lost'))`), `assigned_at` (`timestamptz` NOT NULL), `last_seen_at` (`timestamptz` opcional), `created_at`, `updated_at`, `version`.
+    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`), `epc` (`text` NOT NULL, `CHECK (btrim(epc) <> '')`), `tid` (`text` opcional, `CHECK (tid IS NULL OR btrim(tid) <> '')`), `tag_type` (`text` NOT NULL, `CHECK (tag_type IN ('uhf', 'nfc'))`), `target_type` (`text` NOT NULL, `CHECK (target_type IN ('item_unit', 'item_uom_pack', 'batch', 'reusable_asset', 'location'))`), `item_id` (`uuid` opcional, FK compuesta a `items`), `item_uom_id` (`uuid` opcional, FK compuesta `(workspace_id, item_id, item_uom_id)` a `item_uoms`), `batch_id` (`uuid` opcional, FK compuesta `(workspace_id, item_id, batch_id)` a `batches`), `location_id` (`uuid` opcional, FK compuesta a `locations`), `status` (`text` NOT NULL DEFAULT `'active'`, `CHECK (status IN ('active', 'dispatched', 'detached', 'damaged', 'lost'))`), `assigned_at` (`timestamptz` NOT NULL), `last_seen_at` (`timestamptz` opcional), `created_at`, `updated_at`, `version`.
     * Reglas `ck_mag_rfid_target`:
       * `target_type = 'item_unit'` o `'reusable_asset'` $\rightarrow$ `item_id IS NOT NULL AND batch_id IS NULL AND item_uom_id IS NULL`.
       * `target_type = 'item_uom_pack'` $\rightarrow$ `item_id IS NOT NULL AND item_uom_id IS NOT NULL`.
@@ -110,49 +115,49 @@ El servidor (`magatzem-api`) utiliza **PostgreSQL 16+** bajo el esquema dedicado
 
 ### 2.5 Kardex Inmutable
 
-13. **`inventory_movements`** *(append-only; sin `UPDATE` ni `DELETE`)*
-    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`), `item_id` (`uuid` NOT NULL, FK compuesta a `items`), `location_id` (`uuid` NOT NULL, FK compuesta a `locations`), `target_location_id` (`uuid` opcional, FK compuesta a `locations`, para transferencias), `batch_id` (`uuid` opcional, FK compuesta a `batches`), `rfid_tag_id` (`uuid` opcional, FK compuesta a `rfid_tags`), `restock_order_id` (`uuid` opcional, FK compuesta a `restock_orders`), `cycle_count_id` (`uuid` opcional, FK compuesta a `cycle_counts`), `scan_session_id` (`uuid` opcional, FK compuesta a `external_scan_sessions`), `movement_kind` (`text` NOT NULL, `CHECK (movement_kind IN ('purchase_in', 'usage_out', 'sale_out', 'transfer_out', 'transfer_in', 'cycle_count_adjustment', 'waste_expired', 'waste_damaged', 'shrinkage', 'return_in', 'asset_status_change'))`), `capture_method` (`text` NOT NULL DEFAULT `'manual'`, `CHECK (capture_method IN ('manual', 'barcode', 'qr', 'rfid_uhf', 'rfid_nfc', 'external_api'))`), `qty_delta` (`integer` NOT NULL, `CHECK ((movement_kind = 'asset_status_change' AND qty_delta = 0) OR (movement_kind <> 'asset_status_change' AND qty_delta <> 0))`), `qty_before` (`integer` NOT NULL, `CHECK (qty_before >= 0)`), `qty_after` (`integer` NOT NULL, `CHECK (qty_after >= 0 AND qty_after = qty_before + qty_delta)`), `unit_cost` (`numeric(12, 2)` opcional, `CHECK (unit_cost IS NULL OR unit_cost >= 0)`), `unit_sale_price` (`numeric(12, 2)` opcional, `CHECK (unit_sale_price IS NULL OR unit_sale_price >= 0)`), `currency` (`text` opcional), `reason` (`text` opcional, `CHECK (reason IS NULL OR btrim(reason) <> '')`), `actor_user_id` (`uuid` opcional, FK a `users`), `integration_token_id` (`uuid` opcional, FK compuesta a `integration_tokens`, `CHECK (actor_user_id IS NOT NULL OR integration_token_id IS NOT NULL)`), `operation_id` (`uuid` opcional), `occurred_at` (`timestamptz` finito NOT NULL), `created_at` (`timestamptz` finito NOT NULL DEFAULT `CURRENT_TIMESTAMP`).
-    * Índices: `UNIQUE (workspace_id, id)`, `ix_mag_mov_item` sobre `(workspace_id, item_id, occurred_at DESC, id)`, `ix_mag_mov_analytics` sobre `(workspace_id, movement_kind, occurred_at DESC)`, `uq_mag_mov_op_sub` parcial sobre `(workspace_id, operation_id, item_id, location_id, movement_kind) WHERE operation_id IS NOT NULL`.
+14. **`inventory_movements`** *(append-only; sin `UPDATE` ni `DELETE`)*
+    * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`), `item_id` (`uuid` NOT NULL, FK compuesta a `items`), `location_id` (`uuid` NOT NULL, FK compuesta a `locations`), `target_location_id` (`uuid` opcional, FK compuesta a `locations`, obligatorio y distinto de `location_id` solo en `transfer_out`/`transfer_in`), `batch_id` (`uuid` opcional, FK compuesta `(workspace_id, item_id, location_id, batch_id)` a `batches`), `rfid_tag_id` (`uuid` opcional, FK compuesta a `rfid_tags`), `restock_order_id` (`uuid` opcional, FK compuesta a `restock_orders`), `cycle_count_id` (`uuid` opcional, FK compuesta a `cycle_counts`), `scan_session_id` (`uuid` opcional, FK compuesta a `external_scan_sessions`), `movement_kind` (`text` NOT NULL, `CHECK (movement_kind IN ('purchase_in', 'usage_out', 'sale_out', 'transfer_out', 'transfer_in', 'cycle_count_adjustment', 'waste_expired', 'waste_damaged', 'shrinkage', 'return_in', 'asset_status_change'))`), `capture_method` (`text` NOT NULL DEFAULT `'manual'`, `CHECK (capture_method IN ('manual', 'barcode', 'qr', 'rfid_uhf', 'rfid_nfc', 'external_api'))`), `qty_delta` (`integer` NOT NULL, signo coherente: `> 0` en entradas, `< 0` en salidas/mermas, `<> 0` en ajuste cíclico y `= 0` en `asset_status_change`), `qty_before` (`integer` NOT NULL, `CHECK (qty_before >= 0)`), `qty_after` (`integer` NOT NULL, `CHECK (qty_after >= 0 AND qty_after = qty_before + qty_delta)`), `unit_cost` (`numeric(12, 2)` opcional, `CHECK (unit_cost IS NULL OR unit_cost >= 0)`), `unit_sale_price` (`numeric(12, 2)` opcional, `CHECK (unit_sale_price IS NULL OR unit_sale_price >= 0)`), `currency` (`text` opcional), `reason` (`text` opcional, `CHECK (reason IS NULL OR btrim(reason) <> '')`), `actor_user_id` (`uuid` opcional, FK a `users`), `integration_token_id` (`uuid` opcional, FK compuesta a `integration_tokens`, `CHECK (actor_user_id IS NOT NULL OR integration_token_id IS NOT NULL)`), `operation_id` (`uuid` opcional), `occurred_at` (`timestamptz` finito NOT NULL), `created_at` (`timestamptz` finito NOT NULL DEFAULT `CURRENT_TIMESTAMP`).
+    * Índices: `UNIQUE (workspace_id, id)`, `ix_mag_mov_item` sobre `(workspace_id, item_id, occurred_at DESC, id)`, `ix_mag_mov_analytics` sobre `(workspace_id, movement_kind, occurred_at DESC)`, `uq_mag_mov_op_sub` parcial sobre `(workspace_id, operation_id, item_id, location_id, movement_kind, COALESCE(batch_id, '00000000-0000-0000-0000-000000000000'::uuid)) WHERE operation_id IS NOT NULL`.
 
 ---
 
 ### 2.6 Operaciones: Reposición, Recepción a Ciegas, Conteo Cíclico, Incidencias e Ingesta RFID
 
-14. **`restock_orders`**
+15. **`restock_orders`**
     * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`), `supplier_id` (`uuid` opcional, FK compuesta a `suppliers`), `status` (`text` NOT NULL DEFAULT `'draft'`, `CHECK (status IN ('draft', 'sent', 'receiving', 'received', 'cancelled'))`), `blind_receiving` (`boolean` NOT NULL DEFAULT `true`), `notes` (`text` opcional), `ordered_at` (`timestamptz` opcional), `received_at` (`timestamptz` opcional), `created_by_user_id` (`uuid` NOT NULL, FK a `users`), `created_at`, `updated_at`, `version`.
     * Claves/índices: `UNIQUE (workspace_id, id)`, `ix_mag_orders_status` sobre `(workspace_id, status, created_at DESC, id)`.
 
-15. **`restock_order_items`**
+16. **`restock_order_items`**
     * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL), `order_id` (`uuid` NOT NULL, FK compuesta a `restock_orders`), `item_id` (`uuid` NOT NULL, FK compuesta a `items`), `destination_location_id` (`uuid` opcional, FK compuesta a `locations`), `requested_qty` (`integer` NOT NULL, `CHECK (requested_qty > 0)`), `counted_qty` (`integer` opcional, `CHECK (counted_qty IS NULL OR counted_qty >= 0)`), `received_qty` (`integer` NOT NULL DEFAULT `0`, `CHECK (received_qty >= 0)`), `discrepancy_qty` (`integer` opcional), `unit_cost` (`numeric(12, 2)` opcional), `currency` (`text` opcional), `batch_code` (`text` opcional), `expires_at` (`date` opcional).
     * Claves: `UNIQUE (workspace_id, id)`, `UNIQUE (order_id, item_id)`.
 
-16. **`cycle_counts` y `cycle_count_lines`**
+17. **`cycle_counts` y `cycle_count_lines`**
     * `cycle_counts`: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL), `location_id` (`uuid` opcional, FK compuesta a `locations`), `abc_scope` (`text` NOT NULL DEFAULT `'all'`, `CHECK (abc_scope IN ('all', 'A', 'B', 'C'))`), `status` (`text` NOT NULL DEFAULT `'in_progress'`, `CHECK (status IN ('in_progress', 'completed', 'cancelled'))`), `started_by_user_id` (`uuid` NOT NULL, FK a `users`), `completed_at` (`timestamptz` opcional), `created_at`, `updated_at`, `version`. `UNIQUE (workspace_id, id)`.
     * `cycle_count_lines`: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL), `cycle_count_id` (`uuid` NOT NULL, FK compuesta a `cycle_counts`), `item_id` (`uuid` NOT NULL, FK compuesta a `items`), `location_id` (`uuid` NOT NULL, FK compuesta a `locations`), `system_qty_snapshot` (`integer` NOT NULL, `CHECK (system_qty_snapshot >= 0)`), `counted_qty` (`integer` NOT NULL, `CHECK (counted_qty >= 0)`), `delta` (`integer` NOT NULL), `resolution` (`text` NOT NULL, `CHECK (resolution IN ('unchanged', 'adjusted', 'pending_batch_intake', 'incident'))`). `UNIQUE (cycle_count_id, item_id, location_id)`.
 
-17. **`incidents`**
+18. **`incidents`**
     * Propósito: captura en <10 s de incidencias en muelle o estantería (incluyendo etiquetas RFID sin asignar) sin bloquear el flujo físico.
     * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`), `incident_type` (`text` NOT NULL, `CHECK (incident_type IN ('damaged', 'missing_barcode', 'unlisted_item', 'quantity_mismatch', 'expired', 'unknown_rfid_tag'))`), `item_id` (`uuid` opcional, FK compuesta a `items`), `location_id` (`uuid` opcional, FK compuesta a `locations`), `restock_order_id` (`uuid` opcional, FK compuesta a `restock_orders`), `batch_id` (`uuid` opcional, FK compuesta a `batches`), `scan_session_id` (`uuid` opcional, FK compuesta a `external_scan_sessions`), `unknown_epc` (`text` opcional), `photo_media_id` (`uuid` opcional, FK compuesta a `media_assets`), `notes` (`text` opcional), `status` (`text` NOT NULL DEFAULT `'open'`, `CHECK (status IN ('open', 'resolved', 'dismissed'))`), `actor_user_id` (`uuid` opcional, FK a `users`), `resolved_by_user_id` (`uuid` opcional, FK a `users`), `created_at`, `resolved_at` (`timestamptz` opcional).
     * Claves/índices: `UNIQUE (workspace_id, id)`, `ix_mag_incidents_open` sobre `(workspace_id, status, created_at DESC)`.
 
-18. **`external_scan_sessions` y `external_scan_events`**
-    * `external_scan_sessions`: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL), `source_app` (`text` NOT NULL, `CHECK (btrim(source_app) <> '')`), `reader_id` (`text` NOT NULL, `CHECK (btrim(reader_id) <> '')`), `antenna_id` (`text` opcional), `capture_method` (`text` NOT NULL, `CHECK (capture_method IN ('rfid_uhf', 'rfid_nfc', 'barcode', 'qr', 'external_api'))`), `direction` (`text` NOT NULL, `CHECK (direction IN ('in', 'out', 'transfer', 'cycle_count'))`), `location_id` (`uuid` NOT NULL, FK compuesta a `locations`), `target_location_id` (`uuid` opcional, FK compuesta a `locations`), `raw_tag_count` (`integer` NOT NULL, `CHECK (raw_tag_count >= 0)`), `deduplicated_count` (`integer` NOT NULL, `CHECK (deduplicated_count >= 0)`), `unknown_tag_count` (`integer` NOT NULL DEFAULT `0`, `CHECK (unknown_tag_count >= 0)`), `status` (`text` NOT NULL, `CHECK (status IN ('received', 'processed', 'partial_error'))`), `integration_token_id` (`uuid` opcional, FK compuesta a `integration_tokens`), `operation_id` (`uuid` NOT NULL), `captured_at` (`timestamptz` finito NOT NULL), `processed_at` (`timestamptz` finito NOT NULL). `UNIQUE (workspace_id, id)`, `UNIQUE (workspace_id, operation_id)`.
-    * `external_scan_events`: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL), `session_id` (`uuid` NOT NULL, FK compuesta a `external_scan_sessions`), `epc` (`text` NOT NULL), `tid` (`text` opcional), `rfid_tag_id` (`uuid` opcional, FK compuesta a `rfid_tags`), `rssi` (`smallint` opcional), `first_seen_at` (`timestamptz` NOT NULL), `last_seen_at` (`timestamptz` NOT NULL), `read_count` (`integer` NOT NULL DEFAULT `1`, `CHECK (read_count >= 1)`), `resolution` (`text` NOT NULL, `CHECK (resolution IN ('applied', 'unknown_tag', 'rejected'))`), `error_code` (`text` opcional). `UNIQUE (session_id, epc)`.
+19. **`external_scan_sessions` y `external_scan_events`**
+    * `external_scan_sessions`: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL), `source_app` (`text` NOT NULL, `CHECK (btrim(source_app) <> '')`), `reader_id` (`text` NOT NULL, `CHECK (btrim(reader_id) <> '')`), `antenna_id` (`text` opcional), `capture_method` (`text` NOT NULL, `CHECK (capture_method IN ('rfid_uhf', 'rfid_nfc', 'barcode', 'qr', 'external_api'))`), `direction` (`text` NOT NULL, `CHECK (direction IN ('in', 'out', 'transfer', 'cycle_count'))`), `location_id` (`uuid` NOT NULL, FK compuesta a `locations`), `target_location_id` (`uuid` opcional, FK compuesta a `locations`), `raw_tag_count` (`integer` NOT NULL, `CHECK (raw_tag_count >= 0)`), `deduplicated_count` (`integer` NOT NULL, `CHECK (deduplicated_count >= 0 AND deduplicated_count <= raw_tag_count)`), `unknown_tag_count` (`integer` NOT NULL DEFAULT `0`, `CHECK (unknown_tag_count >= 0 AND unknown_tag_count <= deduplicated_count)`), `status` (`text` NOT NULL, `CHECK (status IN ('received', 'processed', 'partial_error'))`), `integration_token_id` (`uuid` opcional, FK compuesta a `integration_tokens`), `operation_id` (`uuid` NOT NULL), `captured_at` (`timestamptz` finito NOT NULL), `processed_at` (`timestamptz` finito NOT NULL). `UNIQUE (workspace_id, id)`, `UNIQUE (workspace_id, operation_id)`.
+    * `external_scan_events`: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL), `session_id` (`uuid` NOT NULL, FK compuesta a `external_scan_sessions`), `epc` (`text` NOT NULL), `tid` (`text` opcional), `rfid_tag_id` (`uuid` opcional, FK compuesta a `rfid_tags`), `rssi` (`smallint` opcional), `first_seen_at` (`timestamptz` NOT NULL), `last_seen_at` (`timestamptz` NOT NULL), `read_count` (`integer` NOT NULL DEFAULT `1`, `CHECK (read_count >= 1)`), `resolution` (`text` NOT NULL, `CHECK (resolution IN ('applied', 'unknown_tag', 'rejected'))`), `error_code` (`text` opcional). `uq_mag_ese_sess_epc` único sobre `(workspace_id, session_id, upper(btrim(epc)))`.
 
 ---
 
 ### 2.7 Sincronización y Auditoría
 
-19. **`sync_change_log`**
+20. **`sync_change_log`** *(append-only para `magatzem_runtime`: solo `SELECT, INSERT`)*
     * Columnas: `seq` (`bigserial` PK), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`), `audience` (`text` NOT NULL DEFAULT `'inventory'`, `CHECK (audience IN ('inventory', 'members'))`), `entity_type` (`text` NOT NULL), `entity_id` (`uuid` NOT NULL), `change_kind` (`text` NOT NULL, `CHECK (change_kind IN ('upsert', 'delete'))`), `payload_json` (`jsonb` NOT NULL), `occurred_at` (`timestamptz` NOT NULL DEFAULT `CURRENT_TIMESTAMP`).
     * Índices: `ix_mag_sync_cursor` sobre `(workspace_id, audience, seq)`.
 
-20. **`sync_operation_receipts`**
+21. **`sync_operation_receipts`**
     * Propósito: registro de idempotencia y trazabilidad de cada `operation_id` procesado en `POST /v1/sync/operations`.
     * Columnas: `workspace_id` (`uuid` NOT NULL, FK a `workspaces`), `operation_id` (`uuid` NOT NULL), `action` (`text` NOT NULL), `status` (`text` NOT NULL, `CHECK (status IN ('applied', 'conflict', 'rejected'))`), `error_code` (`text` opcional), `response_json` (`jsonb` NOT NULL), `created_at` (`timestamptz` NOT NULL DEFAULT `CURRENT_TIMESTAMP`).
     * Claves: `PRIMARY KEY (workspace_id, operation_id)`.
 
-21. **`audit_events`**
+22. **`audit_events`** *(append-only para `magatzem_runtime`: solo `SELECT, INSERT`)*
     * Columnas: `id` (`uuid` PK UUIDv7), `workspace_id` (`uuid` NOT NULL, FK a `workspaces`), `actor_user_id` (`uuid` opcional, FK a `users`), `integration_token_id` (`uuid` opcional, FK compuesta a `integration_tokens`), `event_type` (`text` NOT NULL), `entity_type` (`text` NOT NULL), `entity_id` (`uuid` opcional), `metadata_json` (`jsonb` NOT NULL DEFAULT `'{}'::jsonb`), `occurred_at` (`timestamptz` NOT NULL DEFAULT `CURRENT_TIMESTAMP`).
     * Índices: `ix_mag_audit_ws` sobre `(workspace_id, occurred_at DESC, id)`.
 

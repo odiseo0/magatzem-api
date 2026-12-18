@@ -1,0 +1,109 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/odiseo0/magatzem-api/internal/auth/application"
+	authhttp "github.com/odiseo0/magatzem-api/internal/auth/http"
+	"github.com/odiseo0/magatzem-api/internal/auth/repository"
+	"github.com/odiseo0/magatzem-api/internal/platform/config"
+	"github.com/odiseo0/magatzem-api/internal/platform/db"
+	"github.com/odiseo0/magatzem-api/internal/platform/httputil"
+)
+
+func main() {
+	bootLogger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	}))
+
+	cfg, err := config.Load()
+	if err != nil {
+		bootLogger.Error("load config", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		Level: cfg.LogLevel,
+	}))
+
+	startupCtx, cancelStartup := context.WithTimeout(context.Background(), 15*time.Second)
+	pool, err := db.NewPool(startupCtx, cfg.DatabaseURL, cfg.DBMaxConns, cfg.DBMinConns)
+	cancelStartup()
+	if err != nil {
+		logger.Error("connect database", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	authRepo := repository.NewPostgresRepository()
+	authSvc := application.NewService(pool, authRepo, []byte(cfg.JWTSecret), cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
+
+	// Go 1.22+ method-prefixed routing via standard library ServeMux.
+	// Source: https://pkg.go.dev/net/http#ServeMux
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := pool.Ping(pingCtx); err != nil {
+			httputil.WriteError(w, r, http.StatusServiceUnavailable, httputil.CodeInternalError, "Database health check failed.", nil)
+			return
+		}
+		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	authhttp.NewHandler(authSvc, logger).RegisterRoutes(mux)
+
+	handler := httputil.Chain(
+		mux,
+		httputil.RequestID,
+		httputil.StructuredLogger(logger),
+		httputil.RecoverPanic(logger),
+	)
+
+	srv := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: cfg.HTTPReadHeaderTimeout,
+		ReadTimeout:       cfg.HTTPReadTimeout,
+		WriteTimeout:      cfg.HTTPWriteTimeout,
+		IdleTimeout:       cfg.HTTPIdleTimeout,
+	}
+
+	sigCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Info("http server listening", slog.Any("config", cfg))
+		errCh <- srv.ListenAndServe()
+	}()
+
+	select {
+	case serveErr := <-errCh:
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			logger.Error("http server error", slog.String("error", serveErr.Error()))
+			os.Exit(1)
+		}
+	case <-sigCtx.Done():
+		logger.Info("shutdown signal received")
+		// Source: https://pkg.go.dev/net/http#Server.Shutdown
+		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), cfg.HTTPShutdownTimeout)
+		defer cancelShutdown()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			logger.Error("graceful shutdown failed", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+		if serveErr := <-errCh; serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			logger.Error("http server stop error", slog.String("error", serveErr.Error()))
+			os.Exit(1)
+		}
+	}
+
+	logger.Info("http server stopped")
+}

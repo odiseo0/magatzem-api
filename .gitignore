@@ -15,3 +15,11 @@ wheels/
 
 # Extracted vademecum dataset (archived in vademecum.zip)
 vademecum/
+
+# Go build & test artifacts
+*.exe
+*.test
+*.out
+/api
+/migrate
+/export-contracts
