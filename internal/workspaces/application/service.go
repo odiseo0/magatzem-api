@@ -58,6 +58,17 @@ func (s *Service) Authorize(
 	return s.authorizeWithDB(ctx, s.pool, principal, workspaceID, req)
 }
 
+// AuthorizeTx validates live RBAC permissions (or integration scopes) using the caller's transaction/DBTX.
+func (s *Service) AuthorizeTx(
+	ctx context.Context,
+	q db.DBTX,
+	principal authdomain.Principal,
+	workspaceID uuid.UUID,
+	req domain.AccessRequirement,
+) (domain.WorkspaceContext, error) {
+	return s.authorizeWithDB(ctx, q, principal, workspaceID, req)
+}
+
 func (s *Service) authorizeWithDB(
 	ctx context.Context,
 	q db.DBTX,

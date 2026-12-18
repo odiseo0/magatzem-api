@@ -1,7 +1,7 @@
 # Task List: P-20261217-01-api-foundation
 
 **Plan:** [plan.md](plan.md)
-**Updated:** 2026-12-17
+**Updated:** 2026-12-18
 
 > Nota de entorno local (Windows PowerShell 5.1): si `go` no está en `PATH`, anteponer `$env:PATH = "C:\Program Files\Go\bin;$env:PATH"` antes de ejecutar comandos `go`.
 
@@ -322,25 +322,25 @@
 - [x] Focused and full tests pass (`go test ./...`)
 - [x] `cmd/api` builds and `go vet ./...` passes
 - [x] Multi-tenant cross-workspace isolation and live RBAC permission/scope checks are verified
-- [ ] User review is complete
+- [x] User review is complete
 
 ---
 
 ## T11: Implementar dominio puro de `inventory` con algoritmo FEFO
 
-**Status:** Todo
+**Status:** Done
 
 **Description:** Implementar `internal/inventory/domain` sin dependencias de `net/http` ni `pgx`: enums (`ItemKind`, `BaseUnit`, `LocationType`, `LocationRole`, `MovementKind`, `CaptureMethod`, `BatchStatus`, `ExpiryBand`), tipo monetario exacto `Money` (`NUMERIC(12,2)` serializado como string + `currency`), validadores adaptativos por `item_kind`, cálculo de bandas de caducidad (`expired | expiring_30d | expiring_60d | expiring_90d | valid`), algoritmo determinista de asignación FEFO (`expires_at ASC, id ASC` sobre lotes activos no vencidos) y errores sentinela de dominio. Habilita todos los servicios y repositorios de `inventory`.
 
 **Acceptance criteria:**
-- [ ] `internal/inventory/domain` compila con cero imports de `net/http`, `pgx` o `aws-sdk-go-v2`.
-- [ ] El asignador FEFO consume lotes en orden estricto `expires_at ASC, id ASC`, excluye vencidos (`expires_at < localToday`) y `quarantined`, y devuelve `ErrInsufficientStock` cuando el saldo disponible no cubre el delta.
-- [ ] `Money` valida exactamente 2 decimales no negativos sin usar `float64` y exige par coherente `(amount, currency)`.
+- [x] `internal/inventory/domain` compila con cero imports de `net/http`, `pgx` o `aws-sdk-go-v2`.
+- [x] El asignador FEFO consume lotes en orden estricto `expires_at ASC, id ASC`, excluye vencidos (`expires_at < localToday`) y `quarantined`, y devuelve `ErrInsufficientStock` cuando el saldo disponible no cubre el delta.
+- [x] `Money` valida exactamente 2 decimales no negativos sin usar `float64` y exige par coherente `(amount, currency)`.
 
 **Verification:**
-- [ ] Focused tests: `go test -v ./internal/inventory/domain/...`
-- [ ] Build or broader check: `go vet ./...`
-- [ ] Manual check: revisar en tests de tabla casos borde de bandas de vencimiento (`-1d`, `0d`, `30d`, `31d`, `60d`, `61d`, `90d`, `91d`) y FEFO multi-lote.
+- [x] Focused tests: `go test -v ./internal/inventory/domain/...`
+- [x] Build or broader check: `go vet ./...`
+- [x] Manual check: revisar en tests de tabla casos borde de bandas de vencimiento (`-1d`, `0d`, `30d`, `31d`, `60d`, `61d`, `90d`, `91d`) y FEFO multi-lote.
 
 **Dependencies:** T01
 
@@ -356,19 +356,19 @@
 
 ## T12: Implementar vertical de ubicaciones en `inventory`
 
-**Status:** Todo
+**Status:** Done
 
 **Description:** Implementar repositorio, casos de uso y handlers HTTP de `locations` (`GET /v1/locations`, `GET /v1/locations/lookup`, `POST /v1/locations`, `PATCH /v1/locations/{locationId}`) respetando jerarquía espacial (`parentId`), generación de `qrToken`, control optimista `expectedVersion` (`409 VERSION_CONFLICT`), aislamiento `workspace_id`, auditoría y escritura atómica en `sync_change_log`, cableándolo en `cmd/api/main.go`. Habilita la asignación espacial de `items`, `stock_balances` y `batches`.
 
 **Acceptance criteria:**
-- [ ] Crear/editar ubicaciones valida `parentId` en el mismo workspace (`parentId != id`), incrementa `version` y rechaza `expectedVersion` obsoleto con `409 VERSION_CONFLICT`.
-- [ ] `GET /v1/locations/lookup` resuelve ubicaciones activas por `?qrToken=...` o `?rfidEpc=...` dentro del workspace actual (`404 NOT_FOUND` si pertenece a otro workspace).
-- [ ] Cada alta/actualización escribe su evento `upsert` en `sync_change_log` dentro de la misma transacción `WithTx`.
+- [x] Crear/editar ubicaciones valida `parentId` en el mismo workspace (`parentId != id`), incrementa `version` y rechaza `expectedVersion` obsoleto con `409 VERSION_CONFLICT`.
+- [x] `GET /v1/locations/lookup` resuelve ubicaciones activas por `?qrToken=...` o `?rfidEpc=...` dentro del workspace actual (`404 NOT_FOUND` si pertenece a otro workspace).
+- [x] Cada alta/actualización escribe su evento `upsert` en `sync_change_log` dentro de la misma transacción `WithTx`.
 
 **Verification:**
-- [ ] Focused tests: `go test -v ./internal/inventory/... -run TestLocation`
-- [ ] Build or broader check: `go vet ./...; go build ./cmd/api`
-- [ ] Manual check: crear jerarquía `warehouse -> zone -> bin`, consultarla por `qrToken` y verificar rechazo `409 VERSION_CONFLICT` al parchear con versión anterior.
+- [x] Focused tests: `go test -v ./internal/inventory/... -run TestLocation`
+- [x] Build or broader check: `go vet ./...; go build ./cmd/api`
+- [x] Manual check: crear jerarquía `warehouse -> zone -> bin`, consultarla por `qrToken` y verificar rechazo `409 VERSION_CONFLICT` al parchear con versión anterior.
 
 **Dependencies:** T10, T11
 
@@ -385,19 +385,19 @@
 
 ## T13: Implementar vertical de proveedores en `inventory`
 
-**Status:** Todo
+**Status:** Done
 
 **Description:** Implementar repositorio, casos de uso y handlers HTTP de `suppliers` (`GET /v1/suppliers`, `POST /v1/suppliers`, `PATCH /v1/suppliers/{supplierId}`) con unicidad de nombre por workspace, `avgLeadTimeDays`, control optimista `expectedVersion`, escritura atómica en `sync_change_log` y permisos `inventory_read` / `inventory_manage`, cableándolo en `cmd/api/main.go`. Habilita `preferredSupplierId` en el catálogo de `items`.
 
 **Acceptance criteria:**
-- [ ] `POST /v1/suppliers` y `PATCH /v1/suppliers/{supplierId}` exigen `inventory_manage`, validan unicidad de nombre (case-insensitive) por workspace y rechazan `expectedVersion` obsoleto con `409 VERSION_CONFLICT`.
-- [ ] `GET /v1/suppliers` aplica paginación estándar (`page`, `limit`, máx. `200`) y solo devuelve registros del `workspace_id` autorizado.
-- [ ] Toda mutación confirmada emite `sync_change_log` y `audit_events` en la misma transacción.
+- [x] `POST /v1/suppliers` y `PATCH /v1/suppliers/{supplierId}` exigen `inventory_manage`, validan unicidad de nombre (case-insensitive) por workspace y rechazan `expectedVersion` obsoleto con `409 VERSION_CONFLICT`.
+- [x] `GET /v1/suppliers` aplica paginación estándar (`page`, `limit`, máx. `200`) y solo devuelve registros del `workspace_id` autorizado.
+- [x] Toda mutación confirmada emite `sync_change_log` y `audit_events` en la misma transacción.
 
 **Verification:**
-- [ ] Focused tests: `go test -v ./internal/inventory/... -run TestSupplier`
-- [ ] Build or broader check: `go vet ./...; go build ./cmd/api`
-- [ ] Manual check: crear y editar un proveedor vía handlers de prueba verificando incremento de `version` y presencia en `sync_change_log`.
+- [x] Focused tests: `go test -v ./internal/inventory/... -run TestSupplier`
+- [x] Build or broader check: `go vet ./...; go build ./cmd/api`
+- [x] Manual check: crear y editar un proveedor vía handlers de prueba verificando incremento de `version` y presencia en `sync_change_log`.
 
 **Dependencies:** T10, T11
 
@@ -413,9 +413,9 @@
 ---
 
 ## C05: After T11-T13
-- [ ] Focused and full tests pass (`go test ./...`)
-- [ ] `internal/inventory/domain` has zero `net/http` or `pgx` imports and `go vet ./...` passes
-- [ ] `locations` and `suppliers` enforce `expectedVersion`, RBAC, and atomic `sync_change_log` writes
+- [x] Focused and full tests pass (`go test ./...`)
+- [x] `internal/inventory/domain` has zero `net/http` or `pgx` imports and `go vet ./...` passes
+- [x] `locations` and `suppliers` enforce `expectedVersion`, RBAC, and atomic `sync_change_log` writes
 - [ ] User review is complete
 
 ---

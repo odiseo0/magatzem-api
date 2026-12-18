@@ -25,6 +25,7 @@ import (
 	authrepo "github.com/odiseo0/magatzem-api/internal/auth/repository"
 	"github.com/odiseo0/magatzem-api/internal/platform/config"
 	"github.com/odiseo0/magatzem-api/internal/platform/db"
+	"github.com/odiseo0/magatzem-api/internal/platform/dbtest"
 	"github.com/odiseo0/magatzem-api/internal/platform/httputil"
 	wsapp "github.com/odiseo0/magatzem-api/internal/workspaces/application"
 	"github.com/odiseo0/magatzem-api/internal/workspaces/domain"
@@ -39,14 +40,19 @@ func openHTTPTestPool(t *testing.T) (*pgxpool.Pool, context.Context) {
 	if err != nil {
 		t.Fatalf("LoadDatabase: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	t.Cleanup(cancel)
 
-	pool, err := db.NewPool(ctx, cfg.DatabaseURL, cfg.DBMaxConns, cfg.DBMinConns)
+	bootCtx, cancelBoot := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelBoot()
+
+	pool, err := db.NewPool(bootCtx, cfg.DatabaseURL, cfg.DBMaxConns, cfg.DBMinConns)
 	if err != nil {
 		t.Fatalf("NewPool: %v", err)
 	}
 	t.Cleanup(pool.Close)
+	dbtest.HoldSharedDBLock(t, pool)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	t.Cleanup(cancel)
 
 	if _, err := db.Migrate(ctx, pool, migrations.FS); err != nil {
 		t.Fatalf("Migrate: %v", err)

@@ -1,10 +1,12 @@
 package db_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/odiseo0/magatzem-api/internal/platform/db"
+	"github.com/odiseo0/magatzem-api/internal/platform/dbtest"
 	"github.com/odiseo0/magatzem-api/migrations"
 )
 
@@ -242,8 +244,13 @@ func TestSchemaIntegrityAudit(t *testing.T) {
 	}
 
 	// 4. Confirm zero synthetic test rows remain committed in core tables.
+	// Hold exclusive advisory lock so concurrent package tests finish cleanup before counting.
+	dbtest.HoldExclusiveDBLock(t, pool)
+	auditCtx, cancelAudit := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelAudit()
+
 	var usersCnt, wsCnt, movCnt int
-	if err := pool.QueryRow(ctx, `
+	if err := pool.QueryRow(auditCtx, `
 		SELECT (SELECT COUNT(*) FROM magatzem.users),
 		       (SELECT COUNT(*) FROM magatzem.workspaces),
 		       (SELECT COUNT(*) FROM magatzem.inventory_movements)

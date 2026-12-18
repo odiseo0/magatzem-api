@@ -16,6 +16,9 @@ import (
 	authhttp "github.com/odiseo0/magatzem-api/internal/auth/http"
 	authoidc "github.com/odiseo0/magatzem-api/internal/auth/oidc"
 	authrepo "github.com/odiseo0/magatzem-api/internal/auth/repository"
+	invapp "github.com/odiseo0/magatzem-api/internal/inventory/application"
+	invhttp "github.com/odiseo0/magatzem-api/internal/inventory/http"
+	invrepo "github.com/odiseo0/magatzem-api/internal/inventory/repository"
 	"github.com/odiseo0/magatzem-api/internal/platform/config"
 	"github.com/odiseo0/magatzem-api/internal/platform/db"
 	"github.com/odiseo0/magatzem-api/internal/platform/httputil"
@@ -70,6 +73,9 @@ func main() {
 	})
 	auditRepo := repository.NewPostgresRepository()
 	wsSvc := wsapp.NewService(pool, wsrepo.NewPostgresRepository(), auditRepo)
+	inventoryRepo := invrepo.NewPostgresRepository()
+	locSvc := invapp.NewLocationService(pool, inventoryRepo, auditRepo, wsSvc)
+	supSvc := invapp.NewSupplierService(pool, inventoryRepo, auditRepo, wsSvc)
 	authMw := httputil.Auth(authSvc, logger)
 
 	// Go 1.22+ method-prefixed routing via standard library ServeMux.
@@ -86,6 +92,8 @@ func main() {
 	})
 	authhttp.NewHandler(authSvc, authMw, logger).RegisterRoutes(mux)
 	wshttp.NewHandler(wsSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	invhttp.NewLocationHandler(locSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
+	invhttp.NewSupplierHandler(supSvc, authMw, wsSvc, logger).RegisterRoutes(mux)
 
 	handler := httputil.Chain(
 		mux,

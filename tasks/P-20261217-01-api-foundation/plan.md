@@ -2,7 +2,7 @@
 
 **Status:** In progress
 **Created:** 2026-12-17
-**Updated:** 2026-12-17
+**Updated:** 2026-12-18
 **Task list:** [todo.md](todo.md)
 
 ## Overview
@@ -131,16 +131,16 @@ Phase 1E (Sync + Exportador contracts/api-v1):
 ### C04: Aislamiento multi-tenant y RBAC verificados
 - [x] Pruebas negativas de acceso entre workspaces y permisos/scopes insuficientes devuelven `403 FORBIDDEN_PERMISSION`
 - [x] Mutaciones *online-only* de permisos y tokens de integración exigen rol `owner` y auditan en `audit_events`
-- [ ] Revisión y aprobación del usuario
+- [x] Revisión y aprobación del usuario
 
 ### Phase 1D: Vertical `inventory` (Catálogo, Kardex `FOR UPDATE` y FEFO)
-- [ ] T11: Implementar dominio puro de `inventory` con algoritmo FEFO
-- [ ] T12: Implementar vertical de ubicaciones en `inventory`
-- [ ] T13: Implementar vertical de proveedores en `inventory`
+- [x] T11: Implementar dominio puro de `inventory` con algoritmo FEFO
+- [x] T12: Implementar vertical de ubicaciones en `inventory`
+- [x] T13: Implementar vertical de proveedores en `inventory`
 
 ### C05: Dominio puro, ubicaciones y proveedores listos
-- [ ] `internal/inventory/domain` tiene cero imports de `net/http` y `pgx`
-- [ ] `locations` y `suppliers` validan `expectedVersion` (`409 VERSION_CONFLICT`) y emiten `sync_change_log`
+- [x] `internal/inventory/domain` tiene cero imports de `net/http` y `pgx`
+- [x] `locations` y `suppliers` validan `expectedVersion` (`409 VERSION_CONFLICT`) y emiten `sync_change_log`
 - [ ] Revisión y aprobación del usuario
 
 - [ ] T14: Implementar catálogo de artículos con conversiones Multi-UOM
