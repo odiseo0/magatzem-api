@@ -1,7 +1,7 @@
 # Documentación de `magatzem-api`
 
-**Fecha:** 2026-12-17  
-**Estado:** Especificación base v1 (previa a implementación)  
+**Fecha:** 2026-12-18  
+**Estado:** Implementación v1 completada (Fase 1 + Fase 2)  
 **Ámbito:** Backend autoritativo y motor transaccional de `magatzem` (Go 1.22+ `net/http` stdlib + PostgreSQL + Garage S3), encargado de la autoridad de datos, migraciones SQL, Kardex/FEFO, analítica ABC/ROP/EOQ/KPIs, sincronización incremental, ingesta RFID externa y emisión de URLs prefirmadas.
 
 ---
@@ -23,6 +23,7 @@
 | [database-schema.md](database-schema.md) | **Esquema físico de datos:** tablas, claves compuestas por `workspace_id`, `CHECK`s, índices y trigger de Kardex inmutable en PostgreSQL; derivación analítica (ABC, ROP/EOQ y 4 KPIs); y proyección SQLite del cliente. |
 | [api-v1.md](api-v1.md) | **Contrato HTTP v1 y Sync:** endpoints REST `/v1`, códigos de error, flujo presigned con Garage, ingesta de sesiones RFID (`POST /v1/rfid/scan-sessions`), recepción a ciegas, analítica y operaciones *offline* vs. *online-only*. |
 | [investigacion-inicial.md](investigacion-inicial.md) | **Fuente de verdad funcional:** diagnóstico PyME, 20 fuentes NotebookLM, comparativa de mercado, aprendizajes de Nightingale, adopción progresiva, soporte RFID y referencia conceptual de datos. |
+| [roadmap.md](roadmap.md) | **Roadmap y trabajo futuro:** línea base v1 cerrada, Fase 3 operativa (Docker, CI `-race`, `/readyz`, métricas, workers de retención, E2E reales) y evolución funcional `v1.1` / `v2`. |
 
 ---
 
